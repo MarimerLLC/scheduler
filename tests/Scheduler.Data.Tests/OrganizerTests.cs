@@ -45,7 +45,7 @@ public sealed class OrganizerTests
         await _h.Service.ProposeMoreSlotsAsync(Harness.Rocky, ev.ShortCode, Friday, suggestionIds: null, null, ev.Version, CancellationToken.None);
 
         var ex = await Assert.ThrowsExactlyAsync<SchedulingConflictException>(
-            () => _h.Service.WithdrawSlotAsync(Harness.Rocky, ev.ShortCode, ev.Slots[0].SlotId, ev.Version, CancellationToken.None));
+            () => _h.Service.WithdrawSlotsAsync(Harness.Rocky, ev.ShortCode, [ev.Slots[0].SlotId], ev.Version, CancellationToken.None));
 
         StringAssert.Contains(ex.Message, "changed since you last read it");
     }
@@ -70,7 +70,7 @@ public sealed class OrganizerTests
         await _h.VoteAsync(Harness.Bob, ev, (0, VoteValue.Preferred), (1, VoteValue.Preferred), (2, VoteValue.No));
         await _h.VoteAsync(Harness.Carol, ev, (1, VoteValue.Preferred), (2, VoteValue.Preferred));
 
-        var view = await _h.Service.WithdrawSlotAsync(Harness.Rocky, ev.ShortCode, ev.Slots[0].SlotId, ev.Version, CancellationToken.None);
+        var view = await _h.Service.WithdrawSlotsAsync(Harness.Rocky, ev.ShortCode, [ev.Slots[0].SlotId], ev.Version, CancellationToken.None);
 
         Assert.HasCount(2, view.Slots);
         Assert.IsTrue(view.Participants.Single(p => p.Email == "bob@example.com").Responded);
@@ -85,7 +85,67 @@ public sealed class OrganizerTests
         var ev = await _h.CreateAsync(Harness.Request(slots: [new("2026-11-03T10:00", "America/Chicago")], respondBy: null));
 
         await Assert.ThrowsExactlyAsync<SchedulingValidationException>(
-            () => _h.Service.WithdrawSlotAsync(Harness.Rocky, ev.ShortCode, ev.Slots[0].SlotId, ev.Version, CancellationToken.None));
+            () => _h.Service.WithdrawSlotsAsync(Harness.Rocky, ev.ShortCode, [ev.Slots[0].SlotId], ev.Version, CancellationToken.None));
+    }
+
+    [TestMethod]
+    public async Task SeveralSlotsAreWithdrawnInOneChange()
+    {
+        var ev = await _h.CreateAsync();
+        await _h.VoteAsync(Harness.Bob, ev, (0, VoteValue.Preferred), (1, VoteValue.Yes), (2, VoteValue.No));
+        var emailsBefore = (await _h.OutboxAsync()).Count;
+        var auditBefore = (await _h.AuditAsync()).Count;
+
+        var view = await _h.Service.WithdrawSlotsAsync(
+            Harness.Rocky, ev.ShortCode, [ev.Slots[0].SlotId, ev.Slots[1].SlotId, ev.Slots[0].SlotId], ev.Version, CancellationToken.None);
+
+        Assert.HasCount(1, view.Slots);
+        Assert.AreEqual(ev.Slots[2].SlotId, view.Slots[0].SlotId);
+        Assert.AreNotEqual(ev.Version, view.Version);
+        Assert.HasCount(emailsBefore, await _h.OutboxAsync(), "withdrawing times emails no one");
+        var audit = (await _h.AuditAsync()).Skip(auditBefore).ToList();
+        Assert.HasCount(1, audit);
+        Assert.AreEqual("slot.withdrawn", audit[0].Action);
+
+        await using var db = await _h.Db.CreateDbContextAsync();
+        Assert.IsFalse(await db.Votes.AnyAsync(v => v.SlotId == ev.Slots[0].SlotId || v.SlotId == ev.Slots[1].SlotId));
+        Assert.IsTrue(await db.Votes.AnyAsync(v => v.SlotId == ev.Slots[2].SlotId));
+    }
+
+    [TestMethod]
+    public async Task WithdrawingEveryRemainingSlotIsRefusedAndChangesNothing()
+    {
+        var ev = await _h.CreateAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<SchedulingValidationException>(
+            () => _h.Service.WithdrawSlotsAsync(Harness.Rocky, ev.ShortCode, ev.Slots.Select(s => s.SlotId).ToList(), ev.Version, CancellationToken.None));
+
+        StringAssert.Contains(ex.Message, "Leave at least one");
+        var view = await _h.Service.GetEventAsync(Harness.Rocky, ev.ShortCode, viewerTimeZone: null, CancellationToken.None);
+        Assert.HasCount(3, view.Slots);
+        Assert.AreEqual(ev.Version, view.Version);
+    }
+
+    [TestMethod]
+    public async Task AnUnknownSlotAmongSeveralWithdrawsNothing()
+    {
+        var ev = await _h.CreateAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<SchedulingValidationException>(
+            () => _h.Service.WithdrawSlotsAsync(Harness.Rocky, ev.ShortCode, [ev.Slots[0].SlotId, Guid.NewGuid()], ev.Version, CancellationToken.None));
+
+        StringAssert.Contains(ex.Message, "nothing was withdrawn");
+        var view = await _h.Service.GetEventAsync(Harness.Rocky, ev.ShortCode, viewerTimeZone: null, CancellationToken.None);
+        Assert.HasCount(3, view.Slots);
+    }
+
+    [TestMethod]
+    public async Task WithdrawingNoSlotsIsRefused()
+    {
+        var ev = await _h.CreateAsync();
+
+        await Assert.ThrowsExactlyAsync<SchedulingValidationException>(
+            () => _h.Service.WithdrawSlotsAsync(Harness.Rocky, ev.ShortCode, [], ev.Version, CancellationToken.None));
     }
 
     [TestMethod]
@@ -229,7 +289,7 @@ public sealed class OrganizerTests
     {
         var ev = await _h.CreateAsync();
         await _h.VoteAsync(Harness.Bob, ev, (0, VoteValue.Preferred));
-        var withdrawn = await _h.Service.WithdrawSlotAsync(Harness.Rocky, ev.ShortCode, ev.Slots[2].SlotId, ev.Version, CancellationToken.None);
+        var withdrawn = await _h.Service.WithdrawSlotsAsync(Harness.Rocky, ev.ShortCode, [ev.Slots[2].SlotId], ev.Version, CancellationToken.None);
         await _h.Service.FinalizeAsync(Harness.Rocky, ev.ShortCode, ev.Slots[0].SlotId, withdrawn.Version, CancellationToken.None);
 
         CollectionAssert.AreEqual(

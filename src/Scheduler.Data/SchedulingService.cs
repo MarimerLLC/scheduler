@@ -546,7 +546,7 @@ public sealed class SchedulingService(
         return ToView(ev, caller, account, viewerTimeZone: null, notices);
     }
 
-    public async Task<EventView> WithdrawSlotAsync(CallerIdentity caller, string eventRef, Guid slotId, uint expectedVersion, CancellationToken cancellationToken)
+    public async Task<EventView> WithdrawSlotsAsync(CallerIdentity caller, string eventRef, IReadOnlyList<Guid> slotIds, uint expectedVersion, CancellationToken cancellationToken)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
         var now = clock.GetCurrentInstant();
@@ -556,15 +556,31 @@ public sealed class SchedulingService(
         CheckVersion(db, ev, expectedVersion);
         ev.EnsureEditable();
 
-        var slot = ev.ActiveSlots.FirstOrDefault(s => s.Id == slotId)
-            ?? throw new SchedulingValidationException("That slot isn't one of this event's current proposed times.");
-        if (ev.ActiveSlots.Count() == 1)
-            throw new SchedulingValidationException("That's the only remaining time. Propose more times first, or cancel the event.");
+        if (slotIds is null || slotIds.Count == 0)
+            throw new SchedulingValidationException("Name at least one slot to withdraw.");
 
-        slot.WithdrawnAt = now;
+        // Checked as a whole before anything changes, so a bad ID withdraws nothing.
+        var active = ev.ActiveSlots.ToList();
+        var chosen = new List<ProposedSlot>();
+        foreach (var id in slotIds.Distinct())
+        {
+            chosen.Add(active.FirstOrDefault(s => s.Id == id)
+                ?? throw new SchedulingValidationException(
+                    slotIds.Count == 1
+                        ? "That slot isn't one of this event's current proposed times."
+                        : $"{id} isn't one of this event's current proposed times, so nothing was withdrawn. Call get_event for the current slot IDs."));
+        }
+        if (chosen.Count >= active.Count)
+            throw new SchedulingValidationException(active.Count == 1
+                ? "That's the only remaining time. Propose more times first, or cancel the event."
+                : "That would withdraw every remaining time. Leave at least one, propose more times first, or cancel the event.");
+
+        var withdrawn = chosen.Select(s => s.Id).ToHashSet();
+        foreach (var slot in chosen)
+            slot.WithdrawnAt = now;
         foreach (var participant in ev.Participants)
         {
-            foreach (var vote in participant.Votes.Where(v => v.SlotId == slotId).ToList())
+            foreach (var vote in participant.Votes.Where(v => withdrawn.Contains(v.SlotId)).ToList())
             {
                 participant.Votes.Remove(vote);
                 db.Votes.Remove(vote);
@@ -573,7 +589,7 @@ public sealed class SchedulingService(
         }
 
         Touch(db, ev, now);
-        Audit(db, ev, caller, "slot.withdrawn", new { slotId }, now);
+        Audit(db, ev, caller, "slot.withdrawn", chosen.Count == 1 ? (object)new { slotId = chosen[0].Id } : new { slotIds = chosen.Select(s => s.Id).ToList() }, now);
 
         await SaveAsync(db, ev, cancellationToken);
         return ToView(ev, caller, account, viewerTimeZone: null, notices: null);

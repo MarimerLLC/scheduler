@@ -70,7 +70,12 @@ public interface ISchedulingService
     /// </summary>
     Task<EventView> DismissSuggestionsAsync(CallerIdentity caller, string eventRef, IReadOnlyList<Guid> suggestionIds, uint expectedVersion, CancellationToken cancellationToken);
 
-    Task<EventView> WithdrawSlotAsync(CallerIdentity caller, string eventRef, Guid slotId, uint expectedVersion, CancellationToken cancellationToken);
+    /// <summary>
+    /// Organizer only: withdraws the proposed times in <paramref name="slotIds"/> in one change (one version check, one
+    /// audit entry) and deletes their votes. No email. Every ID must be a current time of the event and at least one
+    /// time must be left; otherwise nothing is withdrawn.
+    /// </summary>
+    Task<EventView> WithdrawSlotsAsync(CallerIdentity caller, string eventRef, IReadOnlyList<Guid> slotIds, uint expectedVersion, CancellationToken cancellationToken);
 
     Task<FinalizeResult> FinalizeAsync(CallerIdentity caller, string eventRef, Guid slotId, uint expectedVersion, CancellationToken cancellationToken);
 

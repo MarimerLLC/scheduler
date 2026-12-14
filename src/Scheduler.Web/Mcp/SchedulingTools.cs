@@ -141,13 +141,20 @@ public sealed class SchedulingTools(ISchedulingService scheduling, IAdminService
             caller, eventId, suggestionIds.Select(id => ToolJson.ParseId(id, "suggestion")).ToList(), version, cancellationToken));
 
     [McpServerTool(Name = "withdraw_slot", Title = "Withdraw a proposed time", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
-    [Description("Organizer only: removes a candidate time that no longer works for the organizer. Its votes are discarded.")]
+    [Description("Organizer only: removes candidate times that no longer work for the organizer. Their votes are discarded; no one is emailed. To remove several times, pass them all in slotIds in one call rather than calling once per time. At least one time must remain. If any ID isn't a current time, nothing is withdrawn.")]
     public Task<string> WithdrawSlot(
         [Description("The event's id or shortCode.")] string eventId,
-        [Description("slotId from get_event.")] string slotId,
         [Description("The event's version from the get_event result you are acting on.")] uint version,
+        [Description("slotId from get_event, for one time. Use slotIds for several.")] string? slotId = null,
+        [Description("slotId values from get_event, for every time to withdraw in this call.")] string[]? slotIds = null,
         CancellationToken cancellationToken = default) =>
-        Run(caller => scheduling.WithdrawSlotAsync(caller, eventId, ToolJson.ParseId(slotId, "slot"), version, cancellationToken));
+        Run(caller =>
+        {
+            var ids = (slotIds ?? []).Append(slotId).Where(id => !string.IsNullOrWhiteSpace(id)).ToList();
+            if (ids.Count == 0)
+                throw new McpException("Pass slotId, or slotIds for several times.");
+            return scheduling.WithdrawSlotsAsync(caller, eventId, ids.Select(id => ToolJson.ParseId(id!, "slot")).ToList(), version, cancellationToken);
+        });
 
     [McpServerTool(Name = "finalize_event", Title = "Pick the meeting time", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = true)]
     [Description("Organizer only: picks the final slot and emails everyone. Re-check the organizer's calendar first. If the chosen slot has if_necessary votes, make sure the organizer knows who would be stretched by it. Then create the meeting in the organizer's own calendar using the returned localStart, timeZone and attendeeEmails, and call record_calendar_event.")]

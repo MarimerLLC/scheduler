@@ -64,7 +64,7 @@ public sealed class ResendInvitationTests
     public async Task ShowsTheCurrentTimes()
     {
         var ev = await _h.CreateAsync();
-        ev = await _h.Service.WithdrawSlotAsync(Harness.Rocky, ev.ShortCode, ev.Slots[0].SlotId, ev.Version, None);
+        ev = await _h.Service.WithdrawSlotsAsync(Harness.Rocky, ev.ShortCode, [ev.Slots[0].SlotId], ev.Version, None);
         _h.Clock.Advance(Duration.FromHours(2));
 
         await ResendAsync(ev, "bob@example.com");
