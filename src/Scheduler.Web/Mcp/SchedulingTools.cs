@@ -113,13 +113,14 @@ public sealed class SchedulingTools(ISchedulingService scheduling, IAdminService
             caller, eventId, slots.Select(s => new SlotInput(s.Start, s.TimeZone)).ToList(), cancellationToken));
 
     [McpServerTool(Name = "propose_more_slots", Title = "Propose more times", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = true)]
-    [Description("Organizer only: adds another round of candidate times, e.g. when none of the first round works. Also reopens an expired event, or a finalized one that needs rescheduling. Emails participants about the new times. To add times participants suggested (the suggestions in get_event), pass their suggestionIds rather than repeating the times; check each against the organizer's calendar first, because every proposed time should work for the organizer.")]
+    [Description("Organizer only: adds another round of candidate times, e.g. when none of the first round works. Also reopens an expired event, or a finalized one that needs rescheduling. Emails participants once about the new times. To replace times, pass the ones going away in withdrawSlotIds: they are withdrawn in the same change, so it's one call and one email (withdraw_slot on its own emails no one). To add times participants suggested (the suggestions in get_event), pass their suggestionIds rather than repeating the times; check each against the organizer's calendar first, because every proposed time should work for the organizer.")]
     public Task<string> ProposeMoreSlots(
         [Description("The event's id or shortCode.")] string eventId,
         [Description("The event's version from the get_event result you are acting on.")] uint version,
         [Description("New candidate start times, each local wall time plus IANA zone. Can be omitted when suggestionIds are given.")] McpSlot[]? slots = null,
         [Description("Optional: suggestionId values from get_event, for suggested times to add to the poll in this round.")] string[]? suggestionIds = null,
         [Description("Optional new voting deadline as local wall time in the organizer's zone. A deadline that has already passed is cleared.")] string? respondBy = null,
+        [Description("Optional: slotId values from get_event for current times to withdraw in the same change. Their votes are discarded. If any isn't a current time, nothing changes.")] string[]? withdrawSlotIds = null,
         CancellationToken cancellationToken = default) =>
         Run(caller => scheduling.ProposeMoreSlotsAsync(
             caller,
@@ -128,7 +129,8 @@ public sealed class SchedulingTools(ISchedulingService scheduling, IAdminService
             (suggestionIds ?? []).Select(id => ToolJson.ParseId(id, "suggestion")).ToList(),
             respondBy,
             version,
-            cancellationToken));
+            cancellationToken,
+            (withdrawSlotIds ?? []).Select(id => ToolJson.ParseId(id, "slot")).ToList()));
 
     [McpServerTool(Name = "dismiss_suggestions", Title = "Dismiss suggested times", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Organizer only: decides not to add times participants suggested (the suggestions in get_event). No one is emailed; the person who suggested a time sees that it wasn't added, and can't suggest it again. Confirm with the organizer first.")]

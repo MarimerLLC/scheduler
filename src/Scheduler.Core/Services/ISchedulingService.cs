@@ -60,9 +60,11 @@ public interface ISchedulingService
     /// Adds a round of slots and emails participants about them. Reopens an expired or finalized event
     /// (rescheduling). <paramref name="respondBy"/> sets a new deadline; a deadline already past is cleared.
     /// The round is <paramref name="slots"/> plus the times of the suggestions in <paramref name="suggestionIds"/>,
-    /// which are marked added, as is any waiting suggestion of a time the round adds.
+    /// which are marked added, as is any waiting suggestion of a time the round adds. The current times in
+    /// <paramref name="withdrawSlotIds"/> are withdrawn in the same change (their votes deleted), so replacing times
+    /// is one call and one email: the new-times email, which lists only the added times.
     /// </summary>
-    Task<EventView> ProposeMoreSlotsAsync(CallerIdentity caller, string eventRef, IReadOnlyList<SlotInput>? slots, IReadOnlyList<Guid>? suggestionIds, string? respondBy, uint expectedVersion, CancellationToken cancellationToken);
+    Task<EventView> ProposeMoreSlotsAsync(CallerIdentity caller, string eventRef, IReadOnlyList<SlotInput>? slots, IReadOnlyList<Guid>? suggestionIds, string? respondBy, uint expectedVersion, CancellationToken cancellationToken, IReadOnlyList<Guid>? withdrawSlotIds = null);
 
     /// <summary>
     /// Organizer only: decides not to add the suggested times in <paramref name="suggestionIds"/>. No email; the person

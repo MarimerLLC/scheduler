@@ -56,6 +56,28 @@ public sealed class McpWithdrawSlotTests
     }
 
     [TestMethod]
+    public async Task Propose_more_slots_replaces_times_in_one_call()
+    {
+        await using var client = await ConnectAsync();
+        var (shortCode, version, slotIds) = await CreateAsync(client, slots: 2);
+        var emailsBefore = (await _app.OutboxAsync()).Count;
+
+        var result = await client.CallToolAsync("propose_more_slots", new Dictionary<string, object?>
+        {
+            ["eventId"] = shortCode,
+            ["version"] = version,
+            ["slots"] = new[] { new { start = Future(20, 10), timeZone = "America/Chicago" } },
+            ["withdrawSlotIds"] = slotIds,
+        });
+
+        Assert.IsFalse(result.IsError ?? false, Text(result));
+        var remaining = SlotIds(Text(result));
+        Assert.HasCount(1, remaining);
+        Assert.IsFalse(slotIds.Contains(remaining[0]));
+        Assert.AreEqual(emailsBefore + 1, (await _app.OutboxAsync()).Count, "one new-times email for the one participant");
+    }
+
+    [TestMethod]
     public async Task No_slot_at_all_is_an_error()
     {
         await using var client = await ConnectAsync();

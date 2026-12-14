@@ -120,10 +120,53 @@ public sealed class OrganizerTests
         var ex = await Assert.ThrowsExactlyAsync<SchedulingValidationException>(
             () => _h.Service.WithdrawSlotsAsync(Harness.Rocky, ev.ShortCode, ev.Slots.Select(s => s.SlotId).ToList(), ev.Version, CancellationToken.None));
 
-        StringAssert.Contains(ex.Message, "Leave at least one");
+        StringAssert.Contains(ex.Message, "same change");
         var view = await _h.Service.GetEventAsync(Harness.Rocky, ev.ShortCode, viewerTimeZone: null, CancellationToken.None);
         Assert.HasCount(3, view.Slots);
         Assert.AreEqual(ev.Version, view.Version);
+    }
+
+    [TestMethod]
+    public async Task ReplacingTimesIsOneChangeAndOneEmailEach()
+    {
+        var ev = await _h.CreateAsync();
+        await _h.VoteAsync(Harness.Bob, ev, (0, VoteValue.Preferred), (1, VoteValue.Yes), (2, VoteValue.No));
+        var emailsBefore = (await _h.OutboxAsync()).Count;
+        var auditBefore = (await _h.AuditAsync()).Count;
+
+        // Every current time goes, and one comes back as a new slot: the event is never left empty.
+        var view = await _h.Service.ProposeMoreSlotsAsync(
+            Harness.Rocky, ev.ShortCode, Friday, suggestionIds: null, null, ev.Version, CancellationToken.None,
+            withdrawSlotIds: ev.Slots.Select(s => s.SlotId).ToList());
+
+        Assert.HasCount(1, view.Slots);
+        Assert.IsFalse(ev.Slots.Any(s => s.SlotId == view.Slots[0].SlotId));
+        var emails = (await _h.OutboxAsync()).Skip(emailsBefore).ToList();
+        Assert.HasCount(3, emails, "one new-times email per participant, nothing for the withdrawals");
+        Assert.IsTrue(emails.All(o => o.Subject.Contains("New times for: Planning", StringComparison.Ordinal)));
+        var audit = (await _h.AuditAsync()).Skip(auditBefore).ToList();
+        Assert.HasCount(1, audit);
+        Assert.AreEqual("slots.proposed", audit[0].Action);
+
+        await using var db = await _h.Db.CreateDbContextAsync();
+        var old = ev.Slots.Select(s => s.SlotId).ToList();
+        Assert.IsFalse(await db.Votes.AnyAsync(v => old.Contains(v.SlotId)));
+    }
+
+    [TestMethod]
+    public async Task ReplacingWithAnUnknownSlotChangesNothing()
+    {
+        var ev = await _h.CreateAsync();
+        var emailsBefore = (await _h.OutboxAsync()).Count;
+
+        await Assert.ThrowsExactlyAsync<SchedulingValidationException>(
+            () => _h.Service.ProposeMoreSlotsAsync(
+                Harness.Rocky, ev.ShortCode, Friday, suggestionIds: null, null, ev.Version, CancellationToken.None,
+                withdrawSlotIds: [ev.Slots[0].SlotId, Guid.NewGuid()]));
+
+        var view = await _h.Service.GetEventAsync(Harness.Rocky, ev.ShortCode, viewerTimeZone: null, CancellationToken.None);
+        Assert.HasCount(3, view.Slots);
+        Assert.HasCount(emailsBefore, await _h.OutboxAsync());
     }
 
     [TestMethod]
