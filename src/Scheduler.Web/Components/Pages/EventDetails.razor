@@ -322,7 +322,7 @@ else
 
     private Task WithdrawAsync(SlotView slot) => RunAsync(async ev =>
     {
-        await Scheduling.WithdrawSlotAsync(_caller!, ev.ShortCode, slot.SlotId, ev.Version, CancellationToken.None);
+        await Scheduling.WithdrawSlotsAsync(_caller!, ev.ShortCode, [slot.SlotId], ev.Version, CancellationToken.None);
         return $"Withdrew {slot.OrganizerLocal}. Its votes were discarded.";
     });
 

@@ -484,7 +484,7 @@ public sealed class SchedulingService(
         }
     }
 
-    public async Task<EventView> ProposeMoreSlotsAsync(CallerIdentity caller, string eventRef, IReadOnlyList<SlotInput>? slots, IReadOnlyList<Guid>? suggestionIds, string? respondBy, uint expectedVersion, CancellationToken cancellationToken)
+    public async Task<EventView> ProposeMoreSlotsAsync(CallerIdentity caller, string eventRef, IReadOnlyList<SlotInput>? slots, IReadOnlyList<Guid>? suggestionIds, string? respondBy, uint expectedVersion, CancellationToken cancellationToken, IReadOnlyList<Guid>? withdrawSlotIds = null)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
         var now = clock.GetCurrentInstant();
@@ -504,6 +504,11 @@ public sealed class SchedulingService(
         if (alreadyAdded is not null)
             throw new SchedulingValidationException(
                 $"The suggested time {SlotTimeFormatter.Display(alreadyAdded.Start, ev.OrganizerTimeZone)} was already added to the poll.");
+
+        // Times being replaced go first, so they don't count toward the per-event limit and the same time can be put
+        // back as a new slot. The round adds at least one time, so the event is never left without one.
+        var withdrawn = ChooseActiveSlots(ev, withdrawSlotIds ?? []);
+        Withdraw(db, ev, withdrawn, now);
 
         var round = ev.Slots.Count == 0 ? 1 : ev.Slots.Max(s => s.Round) + 1;
         // The organizer's own times are checked strictly. A suggested time is resolved from its stored local time the way
@@ -535,7 +540,7 @@ public sealed class SchedulingService(
             UpdateResponded(ev, participant, now);
 
         Touch(db, ev, now);
-        Audit(db, ev, caller, rescheduling ? "event.rescheduling" : "slots.proposed", new { round, slots = added.Count, suggestions = suggested.Count }, now);
+        Audit(db, ev, caller, rescheduling ? "event.rescheduling" : "slots.proposed", new { round, slots = added.Count, suggestions = suggested.Count, withdrawn = withdrawn.Select(s => s.Id).ToList() }, now);
         if (ev.State == EventState.Open)
         {
             foreach (var participant in ev.Participants)
@@ -546,7 +551,7 @@ public sealed class SchedulingService(
         return ToView(ev, caller, account, viewerTimeZone: null, notices);
     }
 
-    public async Task<EventView> WithdrawSlotAsync(CallerIdentity caller, string eventRef, Guid slotId, uint expectedVersion, CancellationToken cancellationToken)
+    public async Task<EventView> WithdrawSlotsAsync(CallerIdentity caller, string eventRef, IReadOnlyList<Guid> slotIds, uint expectedVersion, CancellationToken cancellationToken)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
         var now = clock.GetCurrentInstant();
@@ -556,27 +561,59 @@ public sealed class SchedulingService(
         CheckVersion(db, ev, expectedVersion);
         ev.EnsureEditable();
 
-        var slot = ev.ActiveSlots.FirstOrDefault(s => s.Id == slotId)
-            ?? throw new SchedulingValidationException("That slot isn't one of this event's current proposed times.");
-        if (ev.ActiveSlots.Count() == 1)
-            throw new SchedulingValidationException("That's the only remaining time. Propose more times first, or cancel the event.");
+        if (slotIds is null || slotIds.Count == 0)
+            throw new SchedulingValidationException("Name at least one slot to withdraw.");
 
-        slot.WithdrawnAt = now;
+        var chosen = ChooseActiveSlots(ev, slotIds);
+        if (chosen.Count >= ev.ActiveSlots.Count())
+            throw new SchedulingValidationException(chosen.Count == 1
+                ? "That's the only remaining time. To replace it, propose the new times and withdraw it in the same change, or cancel the event."
+                : "That would withdraw every remaining time. Leave at least one, or to replace them, propose the new times and withdraw these in the same change, or cancel the event.");
+
+        Withdraw(db, ev, chosen, now);
+        foreach (var participant in ev.Participants)
+            UpdateResponded(ev, participant, now);
+
+        Touch(db, ev, now);
+        Audit(db, ev, caller, "slot.withdrawn", chosen.Count == 1 ? (object)new { slotId = chosen[0].Id } : new { slotIds = chosen.Select(s => s.Id).ToList() }, now);
+
+        await SaveAsync(db, ev, cancellationToken);
+        return ToView(ev, caller, account, viewerTimeZone: null, notices: null);
+    }
+
+    /// <summary>
+    /// The event's current (not withdrawn) slots with these IDs, each once. Checked as a whole before anything changes,
+    /// so one bad ID withdraws nothing.
+    /// </summary>
+    private static List<ProposedSlot> ChooseActiveSlots(SchedulingEvent ev, IReadOnlyList<Guid> slotIds)
+    {
+        var active = ev.ActiveSlots.ToList();
+        var chosen = new List<ProposedSlot>();
+        foreach (var id in slotIds.Distinct())
+        {
+            chosen.Add(active.FirstOrDefault(s => s.Id == id)
+                ?? throw new SchedulingValidationException(
+                    slotIds.Count == 1
+                        ? "That slot isn't one of this event's current proposed times."
+                        : $"{id} isn't one of this event's current proposed times, so nothing was withdrawn. Call get_event for the current slot IDs."));
+        }
+        return chosen;
+    }
+
+    /// <summary>Marks the slots withdrawn and deletes their votes. The caller updates who has responded.</summary>
+    private static void Withdraw(SchedulerDbContext db, SchedulingEvent ev, IReadOnlyList<ProposedSlot> slots, Instant now)
+    {
+        var ids = slots.Select(s => s.Id).ToHashSet();
+        foreach (var slot in slots)
+            slot.WithdrawnAt = now;
         foreach (var participant in ev.Participants)
         {
-            foreach (var vote in participant.Votes.Where(v => v.SlotId == slotId).ToList())
+            foreach (var vote in participant.Votes.Where(v => ids.Contains(v.SlotId)).ToList())
             {
                 participant.Votes.Remove(vote);
                 db.Votes.Remove(vote);
             }
-            UpdateResponded(ev, participant, now);
         }
-
-        Touch(db, ev, now);
-        Audit(db, ev, caller, "slot.withdrawn", new { slotId }, now);
-
-        await SaveAsync(db, ev, cancellationToken);
-        return ToView(ev, caller, account, viewerTimeZone: null, notices: null);
     }
 
     public async Task<FinalizeResult> FinalizeAsync(CallerIdentity caller, string eventRef, Guid slotId, uint expectedVersion, CancellationToken cancellationToken)

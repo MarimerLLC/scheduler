@@ -164,7 +164,7 @@ public sealed class VotingTests
         var shown = new[] { ev.Slots[0].SlotId, ev.Slots[1].SlotId, ev.Slots[2].SlotId, Guid.NewGuid() };
         var more = await _h.Service.ProposeMoreSlotsAsync(Harness.Rocky, ev.ShortCode,
             [new("2026-11-06T14:00", "America/Chicago")], suggestionIds: null, null, ev.Version, CancellationToken.None);
-        await _h.Service.WithdrawSlotAsync(Harness.Rocky, ev.ShortCode, ev.Slots[2].SlotId, more.Version, CancellationToken.None);
+        await _h.Service.WithdrawSlotsAsync(Harness.Rocky, ev.ShortCode, [ev.Slots[2].SlotId], more.Version, CancellationToken.None);
 
         var view = await FormVoteAsync(ev, shown, (0, VoteValue.Yes));
 

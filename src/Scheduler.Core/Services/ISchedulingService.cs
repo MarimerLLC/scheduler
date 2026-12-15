@@ -60,9 +60,11 @@ public interface ISchedulingService
     /// Adds a round of slots and emails participants about them. Reopens an expired or finalized event
     /// (rescheduling). <paramref name="respondBy"/> sets a new deadline; a deadline already past is cleared.
     /// The round is <paramref name="slots"/> plus the times of the suggestions in <paramref name="suggestionIds"/>,
-    /// which are marked added, as is any waiting suggestion of a time the round adds.
+    /// which are marked added, as is any waiting suggestion of a time the round adds. The current times in
+    /// <paramref name="withdrawSlotIds"/> are withdrawn in the same change (their votes deleted), so replacing times
+    /// is one call and one email: the new-times email, which lists only the added times.
     /// </summary>
-    Task<EventView> ProposeMoreSlotsAsync(CallerIdentity caller, string eventRef, IReadOnlyList<SlotInput>? slots, IReadOnlyList<Guid>? suggestionIds, string? respondBy, uint expectedVersion, CancellationToken cancellationToken);
+    Task<EventView> ProposeMoreSlotsAsync(CallerIdentity caller, string eventRef, IReadOnlyList<SlotInput>? slots, IReadOnlyList<Guid>? suggestionIds, string? respondBy, uint expectedVersion, CancellationToken cancellationToken, IReadOnlyList<Guid>? withdrawSlotIds = null);
 
     /// <summary>
     /// Organizer only: decides not to add the suggested times in <paramref name="suggestionIds"/>. No email; the person
@@ -70,7 +72,12 @@ public interface ISchedulingService
     /// </summary>
     Task<EventView> DismissSuggestionsAsync(CallerIdentity caller, string eventRef, IReadOnlyList<Guid> suggestionIds, uint expectedVersion, CancellationToken cancellationToken);
 
-    Task<EventView> WithdrawSlotAsync(CallerIdentity caller, string eventRef, Guid slotId, uint expectedVersion, CancellationToken cancellationToken);
+    /// <summary>
+    /// Organizer only: withdraws the proposed times in <paramref name="slotIds"/> in one change (one version check, one
+    /// audit entry) and deletes their votes. No email. Every ID must be a current time of the event and at least one
+    /// time must be left; otherwise nothing is withdrawn.
+    /// </summary>
+    Task<EventView> WithdrawSlotsAsync(CallerIdentity caller, string eventRef, IReadOnlyList<Guid> slotIds, uint expectedVersion, CancellationToken cancellationToken);
 
     Task<FinalizeResult> FinalizeAsync(CallerIdentity caller, string eventRef, Guid slotId, uint expectedVersion, CancellationToken cancellationToken);
 
