@@ -75,8 +75,10 @@ public sealed class SchedulingService(
         ev.Open();
 
         db.Events.Add(ev);
+        var invitationZones = await ZonesForEmailsAsync(db, ev.Participants.Select(p => p.Email), cancellationToken);
         foreach (var participant in ev.Participants)
-            QueueEmail(db, ev, participant.Email, await composer.InvitationAsync(ev, participant, VotingUrl(ev, participant)), now);
+            QueueEmail(db, ev, participant.Email,
+                await composer.InvitationAsync(ev, participant, VotingUrl(ev, participant), ZoneFor(invitationZones, participant.Email, ev)), now);
         Audit(db, ev, caller, "event.created", new { slots = ev.Slots.Count, participants = ev.Participants.Count }, now);
 
         await SaveAsync(db, ev, cancellationToken);
@@ -139,18 +141,29 @@ public sealed class SchedulingService(
             .Take(ListLimit)
             .ToListAsync(cancellationToken);
 
+        // Deadlines are shown in the caller's saved time zone when they have one, else the event's organizer zone.
+        var viewerZone = account?.TimeZone;
         return events
-            .Select(e => new EventSummary(
-                e.Id,
-                e.ShortCode,
-                e.Title,
-                e.State,
-                IsOrganizer: e.OrganizerId == accountId,
-                NeedsMyVote: NeedsVote(e, emails),
-                e.RespondBy is { } by ? SlotTimeFormatter.Display(by, e.OrganizerTimeZone) : null,
-                Responded: e.OrganizerId == accountId ? e.Participants.Count(p => p.RespondedAt is not null) : null,
-                Invited: e.OrganizerId == accountId ? e.Participants.Count : null,
-                PendingSuggestions: e.OrganizerId == accountId ? e.Suggestions.Count(s => s.Status == SuggestionStatus.Pending) : null))
+            .Select(e =>
+            {
+                var organizerDeadline = e.RespondBy is { } by ? SlotTimeFormatter.Display(by, e.OrganizerTimeZone) : null;
+                var deadline = viewerZone is null || e.RespondBy is null
+                    ? organizerDeadline
+                    : SlotTimeFormatter.Display(e.RespondBy.Value, viewerZone);
+                return new EventSummary(
+                    e.Id,
+                    e.ShortCode,
+                    e.Title,
+                    e.State,
+                    IsOrganizer: e.OrganizerId == accountId,
+                    NeedsMyVote: NeedsVote(e, emails),
+                    RespondBy: deadline,
+                    RespondByOrganizer: deadline != organizerDeadline ? organizerDeadline : null,
+                    OrganizerTimeZone: e.OrganizerTimeZone,
+                    Responded: e.OrganizerId == accountId ? e.Participants.Count(p => p.RespondedAt is not null) : null,
+                    Invited: e.OrganizerId == accountId ? e.Participants.Count : null,
+                    PendingSuggestions: e.OrganizerId == accountId ? e.Suggestions.Count(s => s.Status == SuggestionStatus.Pending) : null);
+            })
             .Where(s => filter != EventListFilter.NeedsMyVote || s.NeedsMyVote)
             .OrderByDescending(s => s.NeedsMyVote)
             .ToList();
@@ -268,9 +281,10 @@ public sealed class SchedulingService(
         if (emailReceipt)
         {
             notices ??= [];
+            var receiptZones = await ZonesForEmailsAsync(db, access.Me.Select(p => p.Email), cancellationToken);
             foreach (var participant in access.Me)
             {
-                if (await QueueVoteReceiptAsync(db, ev, participant, unchanged: !changed.Contains(participant), now, cancellationToken) is { } skipped)
+                if (await QueueVoteReceiptAsync(db, ev, participant, unchanged: !changed.Contains(participant), now, cancellationToken, receiptZones) is { } skipped)
                     notices.Add(skipped);
                 else
                 {
@@ -298,7 +312,7 @@ public sealed class SchedulingService(
     /// Queues a copy of <paramref name="participant"/>'s answers, unless the address takes no email from this server, or
     /// the vote changed nothing and the same copy was queued moments ago (a retry). Returns why it wasn't sent, or null.
     /// </summary>
-    private async Task<string?> QueueVoteReceiptAsync(SchedulerDbContext db, SchedulingEvent ev, Participant participant, bool unchanged, Instant now, CancellationToken cancellationToken)
+    private async Task<string?> QueueVoteReceiptAsync(SchedulerDbContext db, SchedulingEvent ev, Participant participant, bool unchanged, Instant now, CancellationToken cancellationToken, Dictionary<string, string> receiptZones)
     {
         var suppression = await db.Suppressions.AsNoTracking().FirstOrDefaultAsync(s => s.Email == participant.Email, cancellationToken);
         if (suppression is not null)
@@ -308,7 +322,7 @@ public sealed class SchedulingService(
                 : $"Email to {participant.Email} has bounced before, so no copy of your answers was sent. Your answers are saved.";
         }
 
-        var receipt = await composer.VoteReceiptAsync(ev, participant, VotingUrl(ev, participant));
+        var receipt = await composer.VoteReceiptAsync(ev, participant, VotingUrl(ev, participant), ZoneFor(receiptZones, participant.Email, ev));
         if (unchanged)
         {
             var since = now - ReceiptRepeatWindow;
@@ -399,7 +413,9 @@ public sealed class SchedulingService(
             ev.Suggestions.AddRange(added);
             db.Suggestions.AddRange(added);
             Audit(db, ev, caller, "slots.suggested", new { suggestions = added.Count }, now);
-            QueueEmail(db, ev, ev.OrganizerEmail, await composer.SlotsSuggestedAsync(ev, suggester, added, DashboardUrl(ev)), now, replyToOrganizer: false);
+            var organizerZones = await ZonesForEmailsAsync(db, [ev.OrganizerEmail], cancellationToken);
+            QueueEmail(db, ev, ev.OrganizerEmail,
+                await composer.SlotsSuggestedAsync(ev, suggester, added, DashboardUrl(ev), ZoneFor(organizerZones, ev.OrganizerEmail, ev)), now, replyToOrganizer: false);
             notices.Insert(0, added.Count == 1
                 ? "Your suggested time was sent to the organizer, who decides whether to add it to the poll."
                 : $"Your {added.Count} suggested times were sent to the organizer, who decides whether to add them to the poll.");
@@ -543,8 +559,10 @@ public sealed class SchedulingService(
         Audit(db, ev, caller, rescheduling ? "event.rescheduling" : "slots.proposed", new { round, slots = added.Count, suggestions = suggested.Count, withdrawn = withdrawn.Select(s => s.Id).ToList() }, now);
         if (ev.State == EventState.Open)
         {
+            var newTimesZones = await ZonesForEmailsAsync(db, ev.Participants.Select(p => p.Email), cancellationToken);
             foreach (var participant in ev.Participants)
-                QueueEmail(db, ev, participant.Email, await composer.NewSlotsAsync(ev, participant, VotingUrl(ev, participant), added, rescheduling), now);
+                QueueEmail(db, ev, participant.Email,
+                    await composer.NewSlotsAsync(ev, participant, VotingUrl(ev, participant), added, rescheduling, ZoneFor(newTimesZones, participant.Email, ev)), now);
         }
 
         await SaveAsync(db, ev, cancellationToken);
@@ -630,8 +648,10 @@ public sealed class SchedulingService(
         var slot = ev.Slots.Single(s => s.Id == slotId);
 
         Audit(db, ev, caller, "event.finalized", new { slotId }, now);
+        var finalizedZones = await ZonesForEmailsAsync(db, ev.Participants.Select(p => p.Email), cancellationToken);
         foreach (var participant in ev.Participants)
-            QueueEmail(db, ev, participant.Email, await composer.FinalizedAsync(ev, participant, slot), now);
+            QueueEmail(db, ev, participant.Email,
+                await composer.FinalizedAsync(ev, participant, slot, ZoneFor(finalizedZones, participant.Email, ev)), now);
 
         await SaveAsync(db, ev, cancellationToken);
         return new FinalizeResult(
@@ -664,6 +684,7 @@ public sealed class SchedulingService(
 
         var notices = new List<string>();
         var resent = new List<string>();
+        var resentZones = await ZonesForEmailsAsync(db, chosen.Select(p => p.Email), cancellationToken);
         foreach (var participant in chosen)
         {
             if (suppressed.TryGetValue(participant.Email, out var reason))
@@ -682,7 +703,8 @@ public sealed class SchedulingService(
             }
 
             participant.InvitationResentAt = now;
-            QueueEmail(db, ev, participant.Email, await composer.InvitationAsync(ev, participant, VotingUrl(ev, participant)), now);
+            QueueEmail(db, ev, participant.Email,
+                await composer.InvitationAsync(ev, participant, VotingUrl(ev, participant), ZoneFor(resentZones, participant.Email, ev)), now);
             resent.Add(participant.Email);
         }
 
@@ -1117,6 +1139,32 @@ public sealed class SchedulingService(
 
     internal static string DashboardUrl(SchedulingOptions options, SchedulingEvent ev) => $"{options.PublicBaseUrl.TrimEnd('/')}/events/{ev.Id}";
 
+    /// <summary>
+    /// The profile time zone of each of these addresses that belongs to an account with one set, so the emails to
+    /// them can be shown in it. One query for the whole batch, not one per email.
+    /// </summary>
+    internal static async Task<Dictionary<string, string>> ZonesForEmailsAsync(SchedulerDbContext db, IEnumerable<string> emails, CancellationToken cancellationToken)
+    {
+        var addresses = emails.Distinct(StringComparer.Ordinal).ToList();
+        var zones = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (addresses.Count == 0)
+            return zones;
+
+        var rows = await db.UserEmails.AsNoTracking()
+            .Where(e => addresses.Contains(e.Email))
+            .Join(db.Users.AsNoTracking(), e => e.UserId, u => u.Id, (e, u) => new { e.Email, u.TimeZone })
+            .Where(x => x.TimeZone != null)
+            .Select(x => new { x.Email, Zone = x.TimeZone! })
+            .ToListAsync(cancellationToken);
+        foreach (var row in rows)
+            zones[row.Email] = row.Zone;
+        return zones;
+    }
+
+    /// <summary>The zone an email to one address is shown in: their saved profile zone, else the event's organizer zone.</summary>
+    internal static string ZoneFor(Dictionary<string, string> zones, string email, SchedulingEvent ev) =>
+        zones.TryGetValue(email, out var zone) ? zone : ev.OrganizerTimeZone;
+
     internal static void QueueEmail(SchedulerDbContext db, SchedulingEvent ev, string to, ComposedEmail email, Instant now, bool replyToOrganizer = true) =>
         db.Outbox.Add(new OutboxEmail
         {
@@ -1173,6 +1221,9 @@ public sealed class SchedulingService(
 
     private static EventView ToView(SchedulingEvent ev, CallerIdentity caller, UserAccount? account, string? viewerTimeZone, IReadOnlyList<string>? notices)
     {
+        // An explicit viewer zone always wins; otherwise the caller's saved profile zone is the display zone, so
+        // every view (web and MCP) carries viewer-local times for people with one.
+        viewerTimeZone ??= account?.TimeZone;
         var emails = OwnEmails(caller, account);
         var isOrganizer = caller.MagicLinkEventId is null && account?.Id == ev.OrganizerId;
         var me = ev.Participants.Where(p => emails.Contains(p.Email)).ToHashSet();
@@ -1216,7 +1267,8 @@ public sealed class SchedulingService(
                 SlotTimeFormatter.Display(x.Suggestion.Start, x.Suggestion.TimeZoneId),
                 x.Suggestion.Status,
                 x.By!.Email,
-                x.By.DisplayName))
+                x.By.DisplayName,
+                viewerTimeZone is null ? null : SlotTimeFormatter.Display(x.Suggestion.Start, viewerTimeZone)))
             .ToList();
 
         return new EventView(
@@ -1229,13 +1281,14 @@ public sealed class SchedulingService(
             ev.OrganizerEmail,
             ev.OrganizerName,
             ev.OrganizerTimeZone,
-            ev.RespondBy is { } by ? SlotTimeFormatter.Display(by, ev.OrganizerTimeZone) : null,
+            ev.RespondBy is { } by ? SlotTimeFormatter.Display(by, viewerTimeZone ?? ev.OrganizerTimeZone) : null,
             ev.FinalizedSlotId,
             ev.Version,
             isOrganizer,
             slots,
             participants,
             notices is { Count: > 0 } ? notices : null,
-            suggestions.Count > 0 ? suggestions : null);
+            suggestions.Count > 0 ? suggestions : null,
+            viewerTimeZone);
     }
 }

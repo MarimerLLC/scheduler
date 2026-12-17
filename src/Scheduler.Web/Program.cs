@@ -84,6 +84,7 @@ app.MapMcp(McpResource.Path).RequireAuthorization(IdentitySetup.McpPolicy).Requi
 
 app.MapSchedulerIdentity();
 app.MapUnsubscribe();
+app.MapTimeZoneEndpoints();
 app.MapDefaultEndpoints();
 
 await app.RunAsync();

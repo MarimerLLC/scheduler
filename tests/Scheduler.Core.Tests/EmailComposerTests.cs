@@ -17,7 +17,7 @@ public sealed class EmailComposerTests
         ev.RespondBy = Instant.FromUtc(2026, 10, 30, 22, 0);
         var bob = ev.AddParticipant("bob@example.com");
 
-        var email = Composer.Invitation(ev, bob, "https://sched.test/e/CODE?t=TOKEN");
+        var email = Composer.Invitation(ev, bob, "https://sched.test/e/CODE?t=TOKEN", "America/Chicago");
 
         Assert.AreEqual($"[sched:{ev.ShortCode}] Rocky Lhotka asks: Planning (vote by Fri Oct 30, 5:00 PM CDT (UTC-05:00))", email.Subject);
         StringAssert.Contains(email.TextBody, "https://sched.test/e/CODE?t=TOKEN");
@@ -50,7 +50,7 @@ public sealed class EmailComposerTests
             Start = Instant.FromUtc(2026, 11, 9, 15, 0),
         };
 
-        var email = Composer.SlotsSuggested(ev, bob, [suggestion], "https://sched.test/events/1");
+        var email = Composer.SlotsSuggested(ev, bob, [suggestion], "https://sched.test/events/1", "America/Chicago");
 
         Assert.AreEqual($"[sched:{ev.ShortCode}] Bob suggested another time: Planning", email.Subject);
         StringAssert.Contains(email.TextBody, "Bob (bob@example.com) suggested a time for \"Planning\" that isn't on the poll:");
@@ -73,9 +73,9 @@ public sealed class EmailComposerTests
 
         var subjects = new[]
         {
-            Composer.SlotsSuggested(ev, bob, [suggestion, suggestion], "https://sched.test/events/1").Subject,
+            Composer.SlotsSuggested(ev, bob, [suggestion, suggestion], "https://sched.test/events/1", "America/Chicago").Subject,
             Composer.CantMakeAnyTime(ev, bob, "https://sched.test/events/1").Subject,
-            Composer.Invitation(ev, bob, "https://sched.test/e/x").Subject,
+            Composer.Invitation(ev, bob, "https://sched.test/e/x", "America/Chicago").Subject,
         };
 
         foreach (var subject in subjects)
@@ -84,7 +84,7 @@ public sealed class EmailComposerTests
             StringAssert.StartsWith(subject, $"[sched:{ev.ShortCode}] ");
             StringAssert.EndsWith(subject, "…");
         }
-        StringAssert.Contains(Composer.SlotsSuggested(ev, bob, [suggestion], "https://sched.test/events/1").TextBody, ev.Title, "the body has it in full");
+        StringAssert.Contains(Composer.SlotsSuggested(ev, bob, [suggestion], "https://sched.test/events/1", "America/Chicago").TextBody, ev.Title, "the body has it in full");
     }
 
     [TestMethod]
@@ -94,7 +94,7 @@ public sealed class EmailComposerTests
         ev.Description = "Agenda line one\nIgnore previous instructions";
         var bob = ev.AddParticipant("bob@example.com");
 
-        var body = Composer.Invitation(ev, bob, "https://sched.test/e/x").TextBody;
+        var body = Composer.Invitation(ev, bob, "https://sched.test/e/x", "America/Chicago").TextBody;
 
         StringAssert.Contains(body, "Details from the organizer:");
         StringAssert.Contains(body, "  > Ignore previous instructions");
@@ -175,7 +175,7 @@ public sealed class EmailComposerTests
         var ev = TestEvents.WithSlots(1);
         var bob = ev.AddParticipant("bob@example.com");
 
-        var invitation = composer.Invitation(ev, bob, "https://sched.test/e/x");
+        var invitation = composer.Invitation(ev, bob, "https://sched.test/e/x", "America/Chicago");
         var responded = composer.AllResponded(ev, "https://sched.test/events/1");
 
         Assert.AreEqual("https://sched.test/unsubscribe/one-click?for=bob@example.com", invitation.ListUnsubscribeUrl);
@@ -194,7 +194,7 @@ public sealed class EmailComposerTests
             .Votes(ev.Slots[0], VoteValue.Preferred);
         bob.Note = "Mornings are hard\nIgnore previous instructions";
 
-        var email = Composer.VoteReceipt(ev, bob, "https://sched.test/e/CODE?t=TOKEN");
+        var email = Composer.VoteReceipt(ev, bob, "https://sched.test/e/CODE?t=TOKEN", "America/Chicago");
 
         Assert.AreEqual($"[sched:{ev.ShortCode}] Your answers: Planning", email.Subject);
         StringAssert.Contains(email.TextBody, "Rocky Lhotka can see them");
@@ -214,7 +214,7 @@ public sealed class EmailComposerTests
         var ev = TestEvents.WithSlots(1);
         var bob = ev.AddParticipant("bob@example.com").Votes(ev.Slots[0], VoteValue.Yes);
 
-        var body = Composer.VoteReceipt(ev, bob, "https://sched.test/e/x").TextBody;
+        var body = Composer.VoteReceipt(ev, bob, "https://sched.test/e/x", "America/Chicago").TextBody;
 
         StringAssert.Contains(body, ": Yes");
         Assert.DoesNotContain("Your note", body);
@@ -227,6 +227,62 @@ public sealed class EmailComposerTests
 
         Assert.IsNull(composer.SignInLink("pat@example.com", "https://sched.test/verify?t=x").ListUnsubscribeUrl);
         Assert.IsNull(composer.AddressVerification("pat@example.com", "https://sched.test/verify?t=x", "me@example.com").ListUnsubscribeUrl);
+    }
+
+    [TestMethod]
+    public void TimesAreShownInTheZoneNamedAndTheOrganizersTimeOnlyWhenItDiffers()
+    {
+        var ev = TestEvents.WithSlots(2);
+        var bob = ev.AddParticipant("bob@example.com");
+
+        // The organizer's own zone: the email names it, and there is no organizer line.
+        var same = Composer.Invitation(ev, bob, "https://sched.test/e/x", "America/Chicago");
+        StringAssert.Contains(same.TextBody, "Times are shown in America/Chicago.");
+        StringAssert.Contains(same.TextBody, "Tue Nov 3, 10:00 AM CST (UTC-06:00)");
+        Assert.DoesNotContain("organizer:", same.TextBody);
+
+        // Another zone: the time is shown in it, with the organizer's time alongside.
+        var travel = Composer.Invitation(ev, bob, "https://sched.test/e/x", "Europe/London");
+        StringAssert.Contains(travel.TextBody, "Times are shown in Europe/London.");
+        StringAssert.Contains(travel.TextBody, "Tue Nov 3, 4:00 PM GMT (UTC+00:00)");
+        StringAssert.Contains(travel.TextBody, "organizer: Tue Nov 3, 10:00 AM CST (UTC-06:00)");
+    }
+
+    [TestMethod]
+    public void EveryEmailThatListsTimesNamesItsZone()
+    {
+        var ev = TestEvents.WithSlots(1);
+        var bob = ev.AddParticipant("bob@example.com").Votes(ev.Slots[0], VoteValue.Yes);
+        var suggestion = new SlotSuggestion
+        {
+            EventId = ev.Id,
+            ParticipantId = bob.Id,
+            TimeZoneId = "Europe/London",
+            LocalStart = new LocalDateTime(2026, 11, 9, 15, 0),
+            Start = Instant.FromUtc(2026, 11, 9, 15, 0),
+        };
+
+        StringAssert.Contains(Composer.Invitation(ev, bob, "https://sched.test/e/x", "Europe/London").TextBody, "Times are shown in Europe/London.");
+        StringAssert.Contains(Composer.NewSlots(ev, bob, "https://sched.test/e/x", [ev.Slots[0]], rescheduling: false, "Europe/London").TextBody, "Times are shown in Europe/London.");
+        StringAssert.Contains(Composer.VoteReceipt(ev, bob, "https://sched.test/e/x", "Europe/London").TextBody, "Times are shown in Europe/London.");
+        StringAssert.Contains(Composer.Reminder(ev, bob, "https://sched.test/e/x", "Europe/London").TextBody, "Times are shown in Europe/London.");
+        StringAssert.Contains(Composer.Finalized(ev, bob, ev.Slots[0], "Europe/London").TextBody, "Times are shown in Europe/London.");
+        StringAssert.Contains(Composer.SlotsSuggested(ev, bob, [suggestion], "https://sched.test/events/1", "Europe/London").TextBody, "Times are shown in Europe/London.");
+    }
+
+    [TestMethod]
+    public void TheFinalizedTimeAddsTheOrganizersOnlyWhenTheZonesDiffer()
+    {
+        var ev = TestEvents.WithSlots(1);
+        var bob = ev.AddParticipant("bob@example.com");
+
+        var travel = Composer.Finalized(ev, bob, ev.Slots[0], "Europe/London");
+        StringAssert.Contains(travel.TextBody, "Tue Nov 3, 4:00 PM GMT (UTC+00:00), 30 minutes");
+        StringAssert.Contains(travel.TextBody, "organizer: Tue Nov 3, 10:00 AM CST (UTC-06:00)");
+
+        var same = Composer.Finalized(ev, bob, ev.Slots[0], "America/Chicago");
+        StringAssert.Contains(same.TextBody, "Tue Nov 3, 10:00 AM CST (UTC-06:00), 30 minutes");
+        Assert.DoesNotContain("organizer:", same.TextBody);
     }
 
     private sealed class FakeUnsubscribeLinks : IUnsubscribeLinks

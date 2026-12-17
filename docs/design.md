@@ -132,7 +132,7 @@ All tables in PostgreSQL via EF Core 10. Times are NodaTime types, mapped native
 | `Participant` | `Id`; unique (`EventId`, `Email`) | An invited address, its role (required/optional), the random nonce its voting-link token is derived from, invited/resent/reminded/responded times, optional note. |
 | `Vote` | (`ParticipantId`, `SlotId`) | One answer. The composite key makes voting an upsert, so retries are safe. Records the channel. |
 | `SlotSuggestion` | `Id` | A time a participant suggested adding to the poll: `LocalStart` + `TimeZoneId` (source of truth, the zone they gave) and derived `Start`, who suggested it, when, and the organizer's decision (`Pending`, `Added` with the slot it became, or `Dismissed`). See [Suggested times](#suggested-times). |
-| `UserAccount` | `Id` | A signed-in person. |
+| `UserAccount` | `Id` | A signed-in person, and their saved time zone (an IANA id, may be unset): the zone meeting times are shown to them in. |
 | `OrganizerGrant` | `Pattern` | An admin's grant to organize: an exact address or `*@domain`, with an optional note and who granted it when. |
 | `UserEmail` | `Email` | A verified address owned by one account. An account can have several. |
 | `EmailVerification` | `Id`; unique `TokenHash` | A link emailed to an address to prove it: to add it to an account, or to sign in. SHA-256 of the token, purpose, account (when adding), created/expires/used times. See [Verifying an address by email](#verifying-an-address-by-email). |
@@ -316,8 +316,29 @@ with local time as the source of truth.
   - Zone abbreviations (`CST`, which also means China Standard Time) and fixed offsets are rejected.
   - Wall times that don't exist (spring forward) or happen twice (fall back) are rejected, not guessed.
 - **Output.** Every slot is returned as the exact UTC instant, the organizer's local time, and (if the
-  caller passes a zone) the viewer's local time. Human-readable times always carry the abbreviation and
-  offset: `Tue Nov 3, 10:00 AM CST (UTC-06:00)`, so a wrong conversion is visible.
+  caller passes a zone, or has a saved profile zone) the viewer's local time. Human-readable times always
+  carry the abbreviation and offset: `Tue Nov 3, 10:00 AM CST (UTC-06:00)`, so a wrong conversion is visible.
+- **Profile zone.** Each signed-in person can save a time zone on their account (`UserAccount.TimeZone`, an
+  IANA id, set on `/account` or defaulted to the browser's zone on the first web sign-in). It is the default
+  display zone for everything that person sees — web pages, MCP tool results and emails — and the organizer's
+  zone is the fallback when nothing is saved. A saved zone is never changed on its own: when the browser's
+  zone differs from it, the page offers to switch (a dismissal is remembered per pair of zones in the
+  browser), and the `/account` page or a `timeZone`/profile change is the only way it moves.
+- **MCP default.** Tools that return slot times (`get_event`, the event resources, `list_my_events` for
+  deadlines) show them in the caller's saved time zone when no zone is passed; an explicit `timeZone` wins.
+- **Display rules (web).** A signed-in person with a zone sees their own time first, and the organizer's
+  time alongside only when it differs, labelled whose it is ("organizer: ..."). Signed-out (magic-link)
+  voters keep the organizer's time first, with the browser's time added by `app.js` and labelled
+  "your browser: ...".
+- **Clarity rules.** Every displayed time carries abbreviation and offset; every page and email that lists
+  times names the zone in a line near them ("Times shown in America/Chicago (your time zone) · change", or
+  "Times shown in America/Chicago (the organizer's time zone)" when the viewer has none); every time-entry
+  field shows the zone it will be read in, right next to the field.
+- **Emails.** Each email about a meeting is composed in the recipient's zone: the zone of the account their
+  address belongs to when it has one (looked up per address in one query per event), else the organizer's.
+  When that differs from the organizer's zone, the organizer's time is shown alongside each time.
+  The one organizer-facing email that lists times (suggested times) uses the organizer's saved zone if set,
+  else the event's; the others (can't make any time, everyone responded, deadline passed) list no times.
 - **Zones that change on different dates** are handled by going through instants: in the week the UK has
   fallen back and the US hasn't, Chicago is 5 hours behind London, and the display shows it.
 - **Finalize** returns local start plus zone, not UTC, and the organizer's agent creates the calendar event
@@ -522,8 +543,8 @@ meant for the caller come back as tool errors with a specific message.
 | Tool | Who | Annotations | Behavior |
 |---|---|---|---|
 | `create_event` | Allowlisted organizer | open-world | Validates (title ≤ 120, duration 5–480 min, 1–20 slots, ≤ 50 participants, slots in the future and distinct, respond-by in the future), opens the event, queues one invitation per participant. Returns the event with `id` and `shortCode`. A client that supports MRTR is asked for a missing title, time zone, invite list or candidate times, and offered once to add a description when the title is short. |
-| `list_my_events` | Anyone signed in | read-only | Filter `needs_my_vote` (default), `organizing` or `all`. Past events (cancelled, expired, or finalized for a meeting that has ended) are left out unless `includePast` is true. |
-| `get_event` | Organizer or participant | read-only | Slots with totals and the caller's own votes; for the organizer, each participant's votes and the ranking. `suggestions`: every suggested time for the organizer, the caller's own for a participant. Optional `timeZone` adds viewer-local times. |
+| `list_my_events` | Anyone signed in | read-only | Filter `needs_my_vote` (default), `organizing` or `all`. Past events (cancelled, expired, or finalized for a meeting that has ended) are left out unless `includePast` is true. Deadlines are shown in the caller's saved time zone when set, else the organizer's; `organizerTimeZone` names each event's zone. |
+| `get_event` | Organizer or participant | read-only | Slots with totals and the caller's own votes; for the organizer, each participant's votes and the ranking. `suggestions`: every suggested time for the organizer, the caller's own for a participant. Slot and deadline times are the organizer's; `viewerLocal` is in the caller's saved time zone (their profile) when it is set, and an optional `timeZone` overrides it. |
 | `vote` | Participant | idempotent | Upserts answers (`preferred`, `yes`, `if_necessary`, `no`) for one or more slots, plus an optional note (≤ 280). A slot left out stays unanswered (unlike a blank on the voting page). With `emailReceipt`, emails the voter a copy of their answers (only when the user asks for one); the result's notices say where it went or why it didn't, and a retry that changes nothing doesn't send another, so the tool stays idempotent. Emails the organizer once every required participant has responded, and right away when a required participant's answers become no on every current time. |
 | `suggest_slots` | Participant | idempotent, open-world | While the event is open, suggests 1–5 times that aren't on the poll and emails the organizer. A time already proposed or already suggested isn't suggested again (notices say so). See [Suggested times](#suggested-times). |
 | `propose_more_slots` | Organizer | open-world | Adds a round of slots: new times, and/or the times of the suggestions in `suggestionIds`, which are marked added. Reopens an expired or finalized event (rescheduling). Emails participants about the new slots. `withdrawSlotIds` withdraws current times in the same change, so replacing times is one call and one email per participant (withdrawals alone email no one). Needs `version`. |
@@ -743,11 +764,11 @@ Blazor with per-page render modes.
 |---|---|---|
 | `/` | Static | What this is, with a link to `/agents`. |
 | `/agents` | Static | Using Scheduler from an agent: what it can do, that it needs the person's own calendars (with [Adjutant](https://github.com/MarimerLLC/calendar-mcp) for agents without them), the `/mcp` URL, and signing in by OAuth or a personal access token. Linked from the home page, the header, the voting page and `/account`. |
-| `/e/{shortCode}?t=...` | **Static SSR with plain form posts** | Voting (a time left blank is saved as no), and suggesting other times (a second form, with the viewer's own zone filled in by `app.js`, the organizer's without it). Opened from email, often on a phone: no long-lived connection, survives flaky networks, works without JavaScript (`app.js` only adds each time in the viewer's own zone). See [Magic links](#magic-links-voters-without-an-account). |
-| `/events` | InteractiveServer | Dashboard: what is waiting for my answer, the events I organize with how many have answered and how many suggested times wait (live), events I'm invited to. Past events (cancelled, expired, or held) are hidden unless "Show past events" is ticked. |
-| `/events/new` | InteractiveServer | Compose an event by hand: times in one zone (the browser's by default), invitees, optional deadline. Sending opens it, like `create_event`. |
-| `/events/{id}` | InteractiveServer | One event, for its organizer: ranked times with tallies, who answered what and their notes (live); pick, withdraw, resend the invitation to selected people or everyone, add or dismiss suggested times, propose more times or reschedule, cancel. Picking shows what to put in the calendar. Participants get a link to the voting page. |
-| `/account` | InteractiveServer | Verified addresses (add by email link, remove), personal access tokens. |
+| `/e/{shortCode}?t=...` | **Static SSR with plain form posts** | Voting (a time left blank is saved as no), and suggesting other times (a second form, read in the viewer's saved zone when they have one, else the organizer's, with `app.js` filling in the browser's zone). Opened from email, often on a phone: no long-lived connection, survives flaky networks, works without JavaScript. A signed-in person with a saved zone sees the times in it (the organizer's alongside when it differs); a signed-out voter sees the organizer's time first and `app.js` adds the browser's, labelled "your browser:". `app.js` also saves the browser zone on the first sign-in and offers to switch when the browser travels. See [Magic links](#magic-links-voters-without-an-account). |
+| `/events` | InteractiveServer | Dashboard: what is waiting for my answer, the events I organize with how many have answered and how many suggested times wait (live), events I'm invited to. Deadlines are shown in the person's saved time zone when set (the organizer's time alongside when it differs, the zone named either way). Past events (cancelled, expired, or held) are hidden unless "Show past events" is ticked. |
+| `/events/new` | InteractiveServer | Compose an event by hand: times in one zone (the person's saved zone, else the browser's), invitees, optional deadline. Sending opens it, like `create_event`. |
+| `/events/{id}` | InteractiveServer | One event, for its organizer: ranked times with tallies (in the organizer's saved zone when set, the event's zone otherwise, labelled near the times), who answered what and their notes (live); pick, withdraw, resend the invitation to selected people or everyone, add or dismiss suggested times, propose more times or reschedule (read in the event's organizer zone, labelled), cancel. Picking shows what to put in the calendar. Participants get a link to the voting page. |
+| `/account` | InteractiveServer | Verified addresses (add by email link, remove), the profile time zone (a picker, or "Use this browser's zone"), personal access tokens. |
 | `/signin/email` | Static SSR with a form post | Offers to email a sign-in link to an address the provider didn't verify. |
 | `/verify?t=...` | Static SSR with a form post | Confirms an emailed link: signs in, or adds the address to the signed-in account. |
 | `/ask-to-organize` | InteractiveServer | Ask the admins to be allowed to organize, like `request_to_organize`; shows a waiting or declined request. Linked from `/events/new` and `/events` for people who can't organize. |
@@ -814,7 +835,7 @@ Every message about an event:
 - Plain-text body first (agents parse it; `PlainTextEmailComposer`), HTML alternative with the same content,
   rendered from Razor components in `Scheduler.Web/Email/Templates` with `HtmlRenderer` so the markup lives
   next to the UI (`HtmlEmailComposer`). Inline styles only, one column; Razor encodes the organizer's text.
-- Lists slots in the organizer's zone with offsets, and includes the magic link and a line for agent users:
+- Lists slots in the recipient's zone (their saved profile zone when their address has one, else the organizer's) with offsets, names the zone in a line, and shows the organizer's time alongside when the zones differ; includes the magic link and a line for agent users:
   "Ask your assistant to *check my scheduling requests* (server: https://.../mcp)", followed by a link to `/agents`
   ("How to connect your assistant") for people whose agent isn't connected yet. The approval of a request to organize
   links it too.

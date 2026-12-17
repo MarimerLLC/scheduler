@@ -45,4 +45,22 @@ public interface IAccountService
 
     /// <summary>What a link is for, or null if it is unknown, used or expired. Doesn't use it up.</summary>
     Task<VerificationView?> FindVerificationAsync(string token, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The caller's profile time zone (an IANA id), or null when it isn't set or the caller has no account yet.
+    /// </summary>
+    Task<string?> GetTimeZoneAsync(CallerIdentity caller, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Sets the caller's profile time zone, validated as an IANA id (the canonical id is stored). Managed on the
+    /// web, signed in; audited like other account changes.
+    /// </summary>
+    Task SetTimeZoneAsync(CallerIdentity caller, string zoneId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Sets the caller's profile time zone only when it isn't set yet, for the browser zone to be saved on the
+    /// first sign-in; creates the caller's account if they have none yet. Web callers only, never a voting link.
+    /// An invalid zone is ignored (no exception). Returns whether it changed.
+    /// </summary>
+    Task<bool> SetDefaultTimeZoneAsync(CallerIdentity caller, string zoneId, CancellationToken cancellationToken);
 }

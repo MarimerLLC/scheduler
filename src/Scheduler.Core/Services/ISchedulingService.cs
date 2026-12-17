@@ -24,7 +24,10 @@ public interface ISchedulingService
     /// </param>
     Task<IReadOnlyList<EventSummary>> ListMyEventsAsync(CallerIdentity caller, EventListFilter filter, bool includePast, CancellationToken cancellationToken);
 
-    /// <param name="viewerTimeZone">IANA zone to add a viewer-local time to each slot, if given.</param>
+    /// <param name="viewerTimeZone">
+    /// IANA zone to add a viewer-local time to each slot and to show the deadline in. When not given, the
+    /// caller's saved profile time zone is used if they have one; otherwise times are the organizer's alone.
+    /// </param>
     Task<EventView> GetEventAsync(CallerIdentity caller, string eventRef, string? viewerTimeZone, CancellationToken cancellationToken);
 
     /// <summary>

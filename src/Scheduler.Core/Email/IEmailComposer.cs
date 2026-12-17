@@ -17,34 +17,44 @@ public sealed record ComposedEmail(string Subject, string TextBody, string? Html
 /// </summary>
 public interface IEmailComposer
 {
-    Task<ComposedEmail> InvitationAsync(SchedulingEvent ev, Participant recipient, string votingUrl);
+    /// <summary>
+    /// The times in an email are shown in <paramref name="displayZone"/>: the recipient's saved time zone when
+    /// their address belongs to an account with one, else the event's organizer zone. The service that writes
+    /// the outbox rows resolves it; the composer only formats. When it differs from the organizer's zone, the
+    /// organizer's time is shown alongside each time.
+    /// </summary>
+    Task<ComposedEmail> InvitationAsync(SchedulingEvent ev, Participant recipient, string votingUrl, string displayZone);
 
-    Task<ComposedEmail> NewSlotsAsync(SchedulingEvent ev, Participant recipient, string votingUrl, IReadOnlyList<ProposedSlot> newSlots, bool rescheduling);
+    Task<ComposedEmail> NewSlotsAsync(SchedulingEvent ev, Participant recipient, string votingUrl, IReadOnlyList<ProposedSlot> newSlots, bool rescheduling, string displayZone);
 
     /// <summary>
     /// To a participant who asked for it when voting: a copy of their answer to every current time, and their note.
     /// </summary>
-    Task<ComposedEmail> VoteReceiptAsync(SchedulingEvent ev, Participant recipient, string votingUrl);
+    Task<ComposedEmail> VoteReceiptAsync(SchedulingEvent ev, Participant recipient, string votingUrl, string displayZone);
 
-    Task<ComposedEmail> FinalizedAsync(SchedulingEvent ev, Participant recipient, ProposedSlot slot);
+    Task<ComposedEmail> FinalizedAsync(SchedulingEvent ev, Participant recipient, ProposedSlot slot, string displayZone);
 
     /// <summary>
     /// To each participant: the organizer called it off, with their reason. <paramref name="meetingWasSet"/> says
     /// whether a time had been picked (a cancelled meeting) or voting was still going (a withdrawn invitation).
+    /// Lists no times, so it takes no display zone.
     /// </summary>
     Task<ComposedEmail> CancelledAsync(SchedulingEvent ev, Participant recipient, string reason, bool meetingWasSet);
 
     /// <summary>To the organizer: required participant <paramref name="who"/> answered no to every proposed time.</summary>
     Task<ComposedEmail> CantMakeAnyTimeAsync(SchedulingEvent ev, Participant who, string dashboardUrl);
 
-    /// <summary>To the organizer: participant <paramref name="who"/> suggested <paramref name="suggestions"/>, times not on the poll.</summary>
-    Task<ComposedEmail> SlotsSuggestedAsync(SchedulingEvent ev, Participant who, IReadOnlyList<SlotSuggestion> suggestions, string dashboardUrl);
+    /// <summary>
+    /// To the organizer: participant <paramref name="who"/> suggested <paramref name="suggestions"/>, times not on the
+    /// poll. Shown in <paramref name="displayZone"/>: the organizer's saved time zone when set, else the event's zone.
+    /// </summary>
+    Task<ComposedEmail> SlotsSuggestedAsync(SchedulingEvent ev, Participant who, IReadOnlyList<SlotSuggestion> suggestions, string dashboardUrl, string displayZone);
 
     /// <summary>To the organizer: every required participant has answered every slot.</summary>
     Task<ComposedEmail> AllRespondedAsync(SchedulingEvent ev, string dashboardUrl);
 
     /// <summary>To a participant who hasn't answered every time, about a day before the deadline.</summary>
-    Task<ComposedEmail> ReminderAsync(SchedulingEvent ev, Participant recipient, string votingUrl);
+    Task<ComposedEmail> ReminderAsync(SchedulingEvent ev, Participant recipient, string votingUrl, string displayZone);
 
     /// <summary>To the organizer: the deadline passed without a decision, so voting closed.</summary>
     Task<ComposedEmail> DeadlinePassedAsync(SchedulingEvent ev, string dashboardUrl);

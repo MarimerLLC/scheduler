@@ -1,6 +1,11 @@
 @inherits LayoutComponentBase
 @using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Forms
+@using Scheduler.Core.Model
+@using Scheduler.Core.Services
 @using Scheduler.Web.Identity
+@inject IAccountService Accounts
+@inject IServiceProvider Services
 
 <header class="site-header">
     <a class="brand" href="/">Scheduler</a>
@@ -26,8 +31,48 @@
     @Body
 </main>
 
+@if (_signedIn)
+{
+    @* For app.js, on every page: the profile time zone saved for this person (or none, as an empty value), and
+       the antiforgery token the time-zone POST needs. Hidden; app.js saves the browser's zone as the profile
+       zone on the first sign-in and offers to switch when the browser's zone differs from the saved one.
+       Without JavaScript nothing here does anything, and the pages behave as before. *@
+    <div id="tz-state" data-saved-zone="@(_savedZone ?? "")" data-signed-in
+         data-antiforgery-field="@(_antiforgeryToken?.FormFieldName ?? "__RequestVerificationToken")"
+         data-antiforgery="@_antiforgeryToken?.Value" hidden></div>
+}
+
 <div id="blazor-error-ui" data-nosnippet>
     An unhandled error has occurred.
     <a href="." class="reload">Reload</a>
     <span class="dismiss">🗙</span>
 </div>
+
+@code {
+    [CascadingParameter] public HttpContext HttpContext { get; set; } = default!;
+    [CascadingParameter] private Task<AuthenticationState>? AuthenticationState { get; set; }
+
+    private bool _signedIn;
+    private string? _savedZone;
+    private AntiforgeryRequestToken? _antiforgeryToken;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // The saved zone for app.js. Static pages (and prerenders) have the request's identity; an interactive
+        // circuit reads it from the authentication state instead. A voting link or a stranger signs in with
+        // nothing, so there is no marker and the script leaves the page alone.
+        var caller = RendererInfo.IsInteractive && AuthenticationState is not null
+            ? CallerResolver.FromPrincipal((await AuthenticationState).User, Channel.Web)
+            : CallerResolver.FromPrincipal(HttpContext?.User, Channel.Web);
+        if (caller is null)
+            return;
+
+        _signedIn = true;
+        _savedZone = await Accounts.GetTimeZoneAsync(caller, CancellationToken.None);
+
+        // The same antiforgery token the page's forms carry, for app.js's time-zone POSTs. It goes in a data
+        // attribute rather than a hidden input, so the marker adds no second antiforgery field to the page's
+        // markup and the page's forms stay the only place a token is posted from.
+        _antiforgeryToken = Services.GetService<AntiforgeryStateProvider>()?.GetAntiforgeryToken();
+    }
+}
