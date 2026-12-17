@@ -96,10 +96,12 @@ public sealed class SchedulingJobs(
             if (due.Count == 0)
                 continue;
 
+            var reminderZones = await SchedulingService.ZonesForEmailsAsync(db, due.Select(p => p.Email), cancellationToken);
             foreach (var participant in due)
             {
                 SchedulingService.QueueEmail(db, ev, participant.Email,
-                    await composer.ReminderAsync(ev, participant, SchedulingService.VotingUrl(Options, magicLinks, ev, participant)), now);
+                    await composer.ReminderAsync(ev, participant, SchedulingService.VotingUrl(Options, magicLinks, ev, participant),
+                        SchedulingService.ZoneFor(reminderZones, participant.Email, ev)), now);
                 participant.LastRemindedAt = now;
             }
             SchedulingService.Audit(db, ev, System, "reminders.sent", new { participants = due.Count }, now);

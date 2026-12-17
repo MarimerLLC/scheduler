@@ -21,34 +21,41 @@ public sealed class PlainTextEmailComposer(string publicBaseUrl, IUnsubscribeLin
     /// <summary>The page on connecting an agent: why it needs the person's calendar, OAuth or a token.</summary>
     public string AgentsUrl => agentsUrl;
 
-    public ComposedEmail Invitation(SchedulingEvent ev, Participant recipient, string votingUrl)
+    public ComposedEmail Invitation(SchedulingEvent ev, Participant recipient, string votingUrl, string displayZone)
     {
         var body = new StringBuilder();
         body.AppendLine($"{OrganizerName(ev)} is looking for a time to meet and has proposed the times below.");
         AppendEvent(body, ev);
-        AppendSlots(body, ev, ev.ActiveSlots);
+        AppendZoneLine(body, displayZone);
+        AppendSlots(body, ev, ev.ActiveSlots, displayZone);
         AppendHowToVote(body, ev, votingUrl);
         return EventEmail(recipient.Email, Subject(ev, $"{OrganizerName(ev)} asks: {ev.Title}{Deadline(ev)}"), body);
     }
 
-    public ComposedEmail NewSlots(SchedulingEvent ev, Participant recipient, string votingUrl, IReadOnlyList<ProposedSlot> newSlots, bool rescheduling)
+    public ComposedEmail NewSlots(SchedulingEvent ev, Participant recipient, string votingUrl, IReadOnlyList<ProposedSlot> newSlots, bool rescheduling, string displayZone)
     {
         var body = new StringBuilder();
         body.AppendLine(NewSlotsIntro(ev, rescheduling));
         AppendEvent(body, ev);
-        AppendSlots(body, ev, newSlots);
+        AppendZoneLine(body, displayZone);
+        AppendSlots(body, ev, newSlots, displayZone);
         AppendHowToVote(body, ev, votingUrl);
         return EventEmail(recipient.Email, Subject(ev, $"New times for: {ev.Title}{Deadline(ev)}"), body);
     }
 
-    public ComposedEmail VoteReceipt(SchedulingEvent ev, Participant recipient, string votingUrl)
+    public ComposedEmail VoteReceipt(SchedulingEvent ev, Participant recipient, string votingUrl, string displayZone)
     {
         var body = new StringBuilder();
         body.AppendLine(VoteReceiptIntro(ev));
         AppendEvent(body, ev);
+        AppendZoneLine(body, displayZone);
         body.AppendLine("Your answers:");
         foreach (var (slot, answer) in Answers(ev, recipient))
-            body.AppendLine($"  - {SlotTimeFormatter.Display(slot.Start, ev.OrganizerTimeZone)}: {answer}");
+        {
+            body.AppendLine($"  - {SlotTimeFormatter.Display(slot.Start, displayZone)}: {answer}");
+            if (displayZone != ev.OrganizerTimeZone)
+                body.AppendLine($"    organizer: {SlotTimeFormatter.Display(slot.Start, ev.OrganizerTimeZone)}");
+        }
         body.AppendLine();
         if (recipient.Note is not null)
         {
@@ -62,12 +69,15 @@ public sealed class PlainTextEmailComposer(string publicBaseUrl, IUnsubscribeLin
         return EventEmail(recipient.Email, Subject(ev, $"Your answers: {ev.Title}"), body);
     }
 
-    public ComposedEmail Finalized(SchedulingEvent ev, Participant recipient, ProposedSlot slot)
+    public ComposedEmail Finalized(SchedulingEvent ev, Participant recipient, ProposedSlot slot, string displayZone)
     {
         var body = new StringBuilder();
         body.AppendLine($"{OrganizerName(ev)} has picked a time:");
         body.AppendLine();
-        body.AppendLine($"  {SlotTimeFormatter.Display(slot.Start, ev.OrganizerTimeZone)}, {(int)ev.Duration.TotalMinutes} minutes");
+        AppendZoneLine(body, displayZone);
+        body.AppendLine($"  {SlotTimeFormatter.Display(slot.Start, displayZone)}, {(int)ev.Duration.TotalMinutes} minutes");
+        if (displayZone != ev.OrganizerTimeZone)
+            body.AppendLine($"  organizer: {SlotTimeFormatter.Display(slot.Start, ev.OrganizerTimeZone)}");
         AppendEvent(body, ev);
         body.AppendLine(FinalizedClosing);
         return EventEmail(recipient.Email, Subject(ev, $"Set: {ev.Title}"), body);
@@ -93,13 +103,14 @@ public sealed class PlainTextEmailComposer(string publicBaseUrl, IUnsubscribeLin
         return EventEmail(ev.OrganizerEmail, Subject(ev, $"{ParticipantName(who)} can't make any time: {ev.Title}"), body);
     }
 
-    public ComposedEmail SlotsSuggested(SchedulingEvent ev, Participant who, IReadOnlyList<SlotSuggestion> suggestions, string dashboardUrl)
+    public ComposedEmail SlotsSuggested(SchedulingEvent ev, Participant who, IReadOnlyList<SlotSuggestion> suggestions, string dashboardUrl, string displayZone)
     {
         var body = new StringBuilder();
         body.AppendLine(SlotsSuggestedIntro(ev, who, suggestions.Count));
         body.AppendLine();
+        AppendZoneLine(body, displayZone);
         foreach (var start in SuggestedTimes(suggestions))
-            body.AppendLine($"  - {SlotTimeFormatter.Display(start, ev.OrganizerTimeZone)}");
+            AppendTimeLine(body, ev, start, displayZone);
         body.AppendLine();
         body.AppendLine(SlotsSuggestedClosing);
         body.AppendLine($"Add or dismiss {(suggestions.Count == 1 ? "it" : "them")} here: {dashboardUrl}");
@@ -117,13 +128,14 @@ public sealed class PlainTextEmailComposer(string publicBaseUrl, IUnsubscribeLin
         return EventEmail(ev.OrganizerEmail, Subject(ev, $"Everyone has responded: {ev.Title}"), body);
     }
 
-    public ComposedEmail Reminder(SchedulingEvent ev, Participant recipient, string votingUrl)
+    public ComposedEmail Reminder(SchedulingEvent ev, Participant recipient, string votingUrl, string displayZone)
     {
         var body = new StringBuilder();
         body.AppendLine(ReminderIntro(ev));
         AppendEvent(body, ev);
+        AppendZoneLine(body, displayZone);
         var unanswered = UnansweredSlots(ev, recipient);
-        AppendSlots(body, ev, unanswered, "Times you haven't answered:");
+        AppendSlots(body, ev, unanswered, displayZone, "Times you haven't answered:");
         AppendHowToVote(body, ev, votingUrl);
         return EventEmail(recipient.Email, Subject(ev, $"Reminder: {ev.Title}{Deadline(ev)}"), body);
     }
@@ -199,17 +211,17 @@ public sealed class PlainTextEmailComposer(string publicBaseUrl, IUnsubscribeLin
     public ComposedEmail OrganizerRequestDeclined(string email, string canAskAgainAt) =>
         new(OrganizerRequestDeclinedSubject, OrganizerRequestDeclinedText(email, canAskAgainAt) + Environment.NewLine);
 
-    Task<ComposedEmail> IEmailComposer.InvitationAsync(SchedulingEvent ev, Participant recipient, string votingUrl) =>
-        Task.FromResult(Invitation(ev, recipient, votingUrl));
+    Task<ComposedEmail> IEmailComposer.InvitationAsync(SchedulingEvent ev, Participant recipient, string votingUrl, string displayZone) =>
+        Task.FromResult(Invitation(ev, recipient, votingUrl, displayZone));
 
-    Task<ComposedEmail> IEmailComposer.NewSlotsAsync(SchedulingEvent ev, Participant recipient, string votingUrl, IReadOnlyList<ProposedSlot> newSlots, bool rescheduling) =>
-        Task.FromResult(NewSlots(ev, recipient, votingUrl, newSlots, rescheduling));
+    Task<ComposedEmail> IEmailComposer.NewSlotsAsync(SchedulingEvent ev, Participant recipient, string votingUrl, IReadOnlyList<ProposedSlot> newSlots, bool rescheduling, string displayZone) =>
+        Task.FromResult(NewSlots(ev, recipient, votingUrl, newSlots, rescheduling, displayZone));
 
-    Task<ComposedEmail> IEmailComposer.VoteReceiptAsync(SchedulingEvent ev, Participant recipient, string votingUrl) =>
-        Task.FromResult(VoteReceipt(ev, recipient, votingUrl));
+    Task<ComposedEmail> IEmailComposer.VoteReceiptAsync(SchedulingEvent ev, Participant recipient, string votingUrl, string displayZone) =>
+        Task.FromResult(VoteReceipt(ev, recipient, votingUrl, displayZone));
 
-    Task<ComposedEmail> IEmailComposer.FinalizedAsync(SchedulingEvent ev, Participant recipient, ProposedSlot slot) =>
-        Task.FromResult(Finalized(ev, recipient, slot));
+    Task<ComposedEmail> IEmailComposer.FinalizedAsync(SchedulingEvent ev, Participant recipient, ProposedSlot slot, string displayZone) =>
+        Task.FromResult(Finalized(ev, recipient, slot, displayZone));
 
     Task<ComposedEmail> IEmailComposer.CancelledAsync(SchedulingEvent ev, Participant recipient, string reason, bool meetingWasSet) =>
         Task.FromResult(Cancelled(ev, recipient, reason, meetingWasSet));
@@ -217,14 +229,14 @@ public sealed class PlainTextEmailComposer(string publicBaseUrl, IUnsubscribeLin
     Task<ComposedEmail> IEmailComposer.CantMakeAnyTimeAsync(SchedulingEvent ev, Participant who, string dashboardUrl) =>
         Task.FromResult(CantMakeAnyTime(ev, who, dashboardUrl));
 
-    Task<ComposedEmail> IEmailComposer.SlotsSuggestedAsync(SchedulingEvent ev, Participant who, IReadOnlyList<SlotSuggestion> suggestions, string dashboardUrl) =>
-        Task.FromResult(SlotsSuggested(ev, who, suggestions, dashboardUrl));
+    Task<ComposedEmail> IEmailComposer.SlotsSuggestedAsync(SchedulingEvent ev, Participant who, IReadOnlyList<SlotSuggestion> suggestions, string dashboardUrl, string displayZone) =>
+        Task.FromResult(SlotsSuggested(ev, who, suggestions, dashboardUrl, displayZone));
 
     Task<ComposedEmail> IEmailComposer.AllRespondedAsync(SchedulingEvent ev, string dashboardUrl) =>
         Task.FromResult(AllResponded(ev, dashboardUrl));
 
-    Task<ComposedEmail> IEmailComposer.ReminderAsync(SchedulingEvent ev, Participant recipient, string votingUrl) =>
-        Task.FromResult(Reminder(ev, recipient, votingUrl));
+    Task<ComposedEmail> IEmailComposer.ReminderAsync(SchedulingEvent ev, Participant recipient, string votingUrl, string displayZone) =>
+        Task.FromResult(Reminder(ev, recipient, votingUrl, displayZone));
 
     Task<ComposedEmail> IEmailComposer.DeadlinePassedAsync(SchedulingEvent ev, string dashboardUrl) =>
         Task.FromResult(DeadlinePassed(ev, dashboardUrl));
@@ -409,13 +421,25 @@ public sealed class PlainTextEmailComposer(string publicBaseUrl, IUnsubscribeLin
         body.AppendLine();
     }
 
-    private static void AppendSlots(StringBuilder body, SchedulingEvent ev, IEnumerable<ProposedSlot> slots, string heading = "Proposed times:")
+    private static void AppendSlots(StringBuilder body, SchedulingEvent ev, IEnumerable<ProposedSlot> slots, string displayZone, string heading = "Proposed times:")
     {
         body.AppendLine(heading);
         foreach (var slot in slots.OrderBy(s => s.Start))
-            body.AppendLine($"  - {SlotTimeFormatter.Display(slot.Start, ev.OrganizerTimeZone)}");
+            AppendTimeLine(body, ev, slot.Start, displayZone);
         body.AppendLine();
     }
+
+    /// <summary>One time as a list line, in the display zone, with the organizer's time alongside when the zones differ.</summary>
+    private static void AppendTimeLine(StringBuilder body, SchedulingEvent ev, NodaTime.Instant start, string displayZone)
+    {
+        body.AppendLine($"  - {SlotTimeFormatter.Display(start, displayZone)}");
+        if (displayZone != ev.OrganizerTimeZone)
+            body.AppendLine($"    organizer: {SlotTimeFormatter.Display(start, ev.OrganizerTimeZone)}");
+    }
+
+    /// <summary>Every email that lists times names the zone they are shown in.</summary>
+    private static void AppendZoneLine(StringBuilder body, string displayZone) =>
+        body.AppendLine($"Times are shown in {displayZone}.").AppendLine();
 
     private void AppendHowToVote(StringBuilder body, SchedulingEvent ev, string votingUrl)
     {

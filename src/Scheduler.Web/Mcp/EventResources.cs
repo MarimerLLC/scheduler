@@ -13,7 +13,7 @@ namespace Scheduler.Web.Mcp;
 public sealed class EventResources(ISchedulingService scheduling, IHttpContextAccessor http)
 {
     [McpServerResource(UriTemplate = EventResourceUri.EventTemplate, Name = "event", Title = "Scheduling event", MimeType = "application/json")]
-    [Description("One event, exactly as get_event returns it. Only its organizer and participants can read it. It changes on every vote and organizer edit; watch the /status resource instead to hear only about milestones.")]
+    [Description("One event, exactly as get_event returns it, with slot and deadline times in the caller's saved time zone (their profile) when it is set. Only its organizer and participants can read it. It changes on every vote and organizer edit; watch the /status resource instead to hear only about milestones.")]
     public Task<string> Event(string shortCode, CancellationToken cancellationToken = default) =>
         McpCaller.RunAsync(http.HttpContext, caller => scheduling.GetEventAsync(caller, shortCode, viewerTimeZone: null, cancellationToken));
 

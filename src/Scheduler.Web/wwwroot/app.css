@@ -151,6 +151,11 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 @keyframes notice-in { from { opacity: 0; transform: translateY(-0.4rem); } }
 @media (prefers-reduced-motion: reduce) { .notice { animation: none; } }
 
+/* The travel notice app.js offers when the browser's zone differs from the saved profile zone: a neutral
+   notice, not the success green of a StatusNotice. */
+#tz-travel { border-color: var(--border); border-left-color: var(--accent); background: var(--surface); }
+#tz-travel button { flex: none; }
+
 table.list { width: 100%; border-collapse: collapse; }
 table.list th, table.list td { text-align: left; padding: 0.5rem; border-bottom: 1px solid var(--border); vertical-align: top; }
 table.list td:last-child { white-space: nowrap; }

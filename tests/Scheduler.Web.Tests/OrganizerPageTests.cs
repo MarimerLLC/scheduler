@@ -169,7 +169,7 @@ public sealed class OrganizerPageTests
         ev.Participants.Add(bob);
         var composer = _app.Services.GetRequiredService<IEmailComposer>();
 
-        var reminder = await composer.ReminderAsync(ev, bob, "https://sched.test/e/7KQ2M9XD?t=x");
+        var reminder = await composer.ReminderAsync(ev, bob, "https://sched.test/e/7KQ2M9XD?t=x", "America/Chicago");
         var closed = await composer.DeadlinePassedAsync(ev, "https://sched.test/events/1");
 
         StringAssert.Contains(reminder.HtmlBody, "Times you haven&#x27;t answered");

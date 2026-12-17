@@ -7,6 +7,7 @@
 @using Scheduler.Web.Identity
 @inject ISchedulingService Scheduling
 @inject IAdminService Admin
+@inject IAccountService Accounts
 @inject IEventChanges Changes
 
 @* The dashboard: what's waiting for the person's answer, and the events they organize with how many people have
@@ -33,6 +34,10 @@ else if (_caller is null)
 }
 else
 {
+    @if (_timeZone is not null)
+    {
+        <p class="hint zone-banner">Times shown in @_timeZone (your time zone) · <a href="/account">change</a></p>
+    }
     <label class="show-past">
         <input type="checkbox" checked="@_includePast" @onchange="TogglePastAsync" />
         Show past events (cancelled, closed, or already held)
@@ -52,7 +57,7 @@ else
                     <a href="/e/@ev.ShortCode" data-enhance-nav="false">@ev.Title</a>
                     @if (ev.RespondBy is not null)
                     {
-                        <span class="hint">answer by @ev.RespondBy</span>
+                        <span class="hint">answer by @ev.RespondBy@DeadlineAside(ev)</span>
                     }
                 </li>
             }
@@ -89,7 +94,7 @@ else
                                 <span class="hint">(@ev.PendingSuggestions suggested @(ev.PendingSuggestions == 1 ? "time" : "times"))</span>
                             }
                         </td>
-                        <td data-label="Deadline">@(ev.RespondBy ?? "none")</td>
+                        <td data-label="Deadline">@(ev.RespondBy ?? "none")@DeadlineAside(ev)</td>
                     </tr>
                 }
             </tbody>
@@ -116,6 +121,7 @@ else
 
     private CallerIdentity? _caller;
     private CallerAccess? _access;
+    private string? _timeZone;
     private IReadOnlyList<EventSummary> _needsVote = [];
     private IReadOnlyList<EventSummary> _organizing = [];
     private IReadOnlyList<EventSummary> _invited = [];
@@ -136,6 +142,7 @@ else
         if (_caller is not null)
         {
             _access = await Admin.GetAccessAsync(_caller, CancellationToken.None);
+            _timeZone = await Accounts.GetTimeZoneAsync(_caller, CancellationToken.None);
             await LoadAsync();
         }
         _loading = false;
@@ -170,6 +177,14 @@ else
         _includePast = e.Value is true;
         await LoadAsync();
     }
+
+    /// <summary>
+    /// Which zone the deadline is in, when it isn't the viewer's own: the organizer's time alongside when the
+    /// zones differ, else the zone's name next to the time.
+    /// </summary>
+    private static string DeadlineAside(EventSummary ev) => ev.RespondByOrganizer is not null
+        ? $" (organizer: {ev.RespondByOrganizer})"
+        : ev.RespondBy is not null ? $" ({ev.OrganizerTimeZone})" : "";
 
     public static string StateLabel(EventState state) => state switch
     {
