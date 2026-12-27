@@ -22,6 +22,12 @@ internal static class IdentitySetup
     public const string McpPolicy = "mcp";
 
     /// <summary>
+    /// The policy for the app's own authenticated browser endpoints (the profile time-zone POST): a person
+    /// signed in with the cookie, never a bearer token or a voting link.
+    /// </summary>
+    public const string WebPolicy = "web";
+
+    /// <summary>
     /// Authenticates a personal access token or, for any other bearer value, with OpenIddict's token
     /// validation; challenges with the MCP 401 (resource metadata).
     /// </summary>
@@ -72,13 +78,21 @@ internal static class IdentitySetup
         if (development)
             authentication.AddScheme<AuthenticationSchemeOptions, DevEmailHeader>(DevEmailHeader.SchemeName, null);
 
-        builder.Services.AddAuthorization(authorization => authorization.AddPolicy(McpPolicy, policy =>
+        builder.Services.AddAuthorization(authorization =>
         {
-            policy.AuthenticationSchemes.Add(McpBearerScheme);
-            if (development)
-                policy.AuthenticationSchemes.Add(DevEmailHeader.SchemeName);
-            policy.RequireAuthenticatedUser();
-        }));
+            authorization.AddPolicy(McpPolicy, policy =>
+            {
+                policy.AuthenticationSchemes.Add(McpBearerScheme);
+                if (development)
+                    policy.AuthenticationSchemes.Add(DevEmailHeader.SchemeName);
+                policy.RequireAuthenticatedUser();
+            });
+            authorization.AddPolicy(WebPolicy, policy =>
+            {
+                policy.AuthenticationSchemes.Add(CookieAuthenticationDefaults.AuthenticationScheme);
+                policy.RequireAuthenticatedUser();
+            });
+        });
 
         var openIddict = builder.Services.AddOpenIddict()
             // OpenIddict's stores take the scoped context that AddDbContextFactory also registers. They run

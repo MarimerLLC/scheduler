@@ -8,6 +8,7 @@ using Scheduler.Core.Email;
 using Scheduler.Core.Model;
 using Scheduler.Core.Security;
 using Scheduler.Core.Services;
+using Scheduler.Core.Time;
 
 namespace Scheduler.Data;
 
@@ -237,11 +238,73 @@ public sealed class AccountService(
             .Where(v => v.Id == verification.Id && v.ConsumedAt == null)
             .ExecuteUpdateAsync(set => set.SetProperty(v => v.ConsumedAt, now), cancellationToken) == 1;
 
+    // ── Profile time zone ──────────────────────────────────────────────────
+
+    public async Task<string?> GetTimeZoneAsync(CallerIdentity caller, CancellationToken cancellationToken)
+    {
+        if (caller.MagicLinkEventId is not null)
+            return null;
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        var account = await SchedulingService.FindAccountAsync(db, caller, cancellationToken);
+        return account?.TimeZone;
+    }
+
+    public async Task SetTimeZoneAsync(CallerIdentity caller, string zoneId, CancellationToken cancellationToken)
+    {
+        RequireSignedInOnWeb(caller, "Your time zone can only be set on the web, signed in.");
+        var zone = SlotTimeResolver.GetZone(zoneId);
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        var now = clock.GetCurrentInstant();
+        var account = await SchedulingService.FindAccountAsync(db, caller, cancellationToken)
+            ?? await SchedulingService.ProvisionAccountAsync(db, caller, now, cancellationToken);
+        if (account.TimeZone == zone.Id)
+            return;
+
+        var from = account.TimeZone;
+        account.TimeZone = zone.Id;
+        Audit(db, caller, "time_zone.set", new { from, to = zone.Id }, now);
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<bool> SetDefaultTimeZoneAsync(CallerIdentity caller, string zoneId, CancellationToken cancellationToken)
+    {
+        // A first sign-in default, asked for by the browser: never an exception, and never overwrites a saved zone.
+        // Signing in doesn't create an account row, so the first sign-in usually has none yet: create it here, as
+        // SetTimeZoneAsync does, so the default lands on the first page view rather than after the first vote.
+        if (caller.Channel != Channel.Web || caller.MagicLinkEventId is not null || caller.VerifiedEmails.Count == 0)
+            return false;
+        DateTimeZone zone;
+        try
+        {
+            zone = SlotTimeResolver.GetZone(zoneId);
+        }
+        catch (SchedulingException)
+        {
+            return false;
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        var now = clock.GetCurrentInstant();
+        var account = await SchedulingService.FindAccountAsync(db, caller, cancellationToken)
+            ?? await SchedulingService.ProvisionAccountAsync(db, caller, now, cancellationToken);
+        if (account.TimeZone is not null)
+            return false;
+
+        account.TimeZone = zone.Id;
+        Audit(db, caller, "time_zone.default_set", new { zone = zone.Id }, now);
+        await db.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
     /// <summary>Addresses are managed by a person in the browser, never by an agent or a voting link.</summary>
-    private static void RequireSignedInOnWeb(CallerIdentity caller)
+    private static void RequireSignedInOnWeb(CallerIdentity caller) =>
+        RequireSignedInOnWeb(caller, "Your addresses can only be managed on the web, signed in.");
+
+    private static void RequireSignedInOnWeb(CallerIdentity caller, string message)
     {
         if (caller.Channel != Channel.Web || caller.MagicLinkEventId is not null || caller.VerifiedEmails.Count == 0)
-            throw new SchedulingForbiddenException("Your addresses can only be managed on the web, signed in.");
+            throw new SchedulingForbiddenException(message);
     }
 
     private static void Audit(SchedulerDbContext db, CallerIdentity caller, string action, object detail, Instant now) =>

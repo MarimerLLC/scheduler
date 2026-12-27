@@ -203,6 +203,56 @@ public sealed partial class AccountServiceTests
         Assert.IsNull(addresses.Single().VerifiedAt);
     }
 
+    // ── Profile time zone ───────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task SetTimeZoneStoresTheCanonicalIdAndAuditsTheChange()
+    {
+        await Service.SetTimeZoneAsync(Pat, " America/New_York ", None);
+
+        Assert.AreEqual("America/New_York", await Service.GetTimeZoneAsync(Pat, None));
+        var audit = (await _h.AuditAsync()).Single();
+        Assert.AreEqual("time_zone.set", audit.Action);
+        Assert.AreEqual("pat@example.com", audit.Actor);
+        StringAssert.Contains(audit.Detail, "America/New_York");
+    }
+
+    [TestMethod]
+    public async Task SetTimeZoneRejectsAbbreviationsAndOffsets()
+    {
+        await Assert.ThrowsExactlyAsync<SchedulingValidationException>(() => Service.SetTimeZoneAsync(Pat, "CST", None));
+        await Assert.ThrowsExactlyAsync<SchedulingValidationException>(() => Service.SetTimeZoneAsync(Pat, "-06:00", None));
+
+        Assert.IsNull(await Service.GetTimeZoneAsync(Pat, None));
+        Assert.IsEmpty(await _h.AuditAsync());
+    }
+
+    [TestMethod]
+    public async Task SetDefaultOnlySetsWhenNothingIsSavedAndIgnoresInvalidZones()
+    {
+        // Pat has just signed in for the first time: no account row yet, so the default creates it.
+        Assert.IsNull(await Service.GetTimeZoneAsync(Pat, None));
+        Assert.IsTrue(await Service.SetDefaultTimeZoneAsync(Pat, "Europe/London", None));
+        Assert.AreEqual("Europe/London", await Service.GetTimeZoneAsync(Pat, None));
+
+        Assert.IsFalse(await Service.SetDefaultTimeZoneAsync(Pat, "America/New_York", None), "never overwrites a saved zone");
+        Assert.IsFalse(await Service.SetDefaultTimeZoneAsync(Pat, "CST", None), "an invalid zone is ignored, not refused");
+        Assert.AreEqual("Europe/London", await Service.GetTimeZoneAsync(Pat, None));
+        Assert.AreEqual("time_zone.default_set", (await _h.AuditAsync()).Last().Action);
+    }
+
+    [TestMethod]
+    public async Task AnAgentOrVotingLinkCallerHasNoProfileZone()
+    {
+        var agent = new CallerIdentity(null, ["pat@example.com"], Channel.Mcp);
+        var voter = new CallerIdentity(null, ["pat@example.com"], Channel.Web, MagicLinkEventId: Guid.NewGuid());
+
+        Assert.IsNull(await Service.GetTimeZoneAsync(agent, None));
+        Assert.IsNull(await Service.GetTimeZoneAsync(voter, None));
+        Assert.IsFalse(await Service.SetDefaultTimeZoneAsync(voter, "Europe/London", None));
+        await Assert.ThrowsExactlyAsync<SchedulingForbiddenException>(() => Service.SetTimeZoneAsync(agent, "Europe/London", None));
+    }
+
     // ── Signing in by email link ────────────────────────────────────────────
 
     [TestMethod]

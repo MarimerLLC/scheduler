@@ -9,6 +9,7 @@
 @using Scheduler.Web.Identity
 @inject ISchedulingService Scheduling
 @inject IAdminService Admin
+@inject IAccountService Accounts
 @inject IJSRuntime JS
 
 @* Composing an event by hand, the same as an agent's create_event: candidate times in one zone (the browser's,
@@ -126,7 +127,7 @@ else
         </div>
 
         <label class="field">
-            <span>Answer by (optional)</span>
+            <span>Answer by (optional, read in @ZoneLabel)</span>
             <input type="datetime-local" value="@_respondBy" @onchange="e => _respondBy = e.Value?.ToString()" />
         </label>
 
@@ -175,16 +176,21 @@ else
         if (_caller is not null)
         {
             _access = await Admin.GetAccessAsync(_caller, CancellationToken.None);
+            // The person's saved time zone is the default; the browser's zone is the fallback below.
+            _zone = await Accounts.GetTimeZoneAsync(_caller, CancellationToken.None);
             var name = state!.User.FindFirst(ClaimTypes.Name)?.Value;
             _organizerName = string.IsNullOrWhiteSpace(name) || name == _caller.VerifiedEmails[0] ? null : name;
         }
         _loading = false;
     }
 
+    /// <summary>The zone the times and the deadline are read in, for labelling the fields.</summary>
+    private string ZoneLabel => string.IsNullOrWhiteSpace(_zone) ? "the time zone above" : _zone.Trim();
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // The browser's zone is a good default; the person can change it. Asked once the form is showing, which
-        // can be after the first render (that one may still say "Loading").
+        // The browser's zone is the fallback when the person has none saved; the person can change it. Asked once
+        // the form is showing, which can be after the first render (that one may still say "Loading").
         if (!_zoneAsked && _zone is null && _access is { CanOrganize: true })
         {
             _zoneAsked = true;

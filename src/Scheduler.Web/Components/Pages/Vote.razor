@@ -46,7 +46,11 @@ else if (_event is not null)
         case EventState.Finalized:
             <p class="message">
                 @(_event.OrganizerName ?? _event.OrganizerEmail) picked
-                <strong>@(_event.Slots.FirstOrDefault(s => s.SlotId == _event.FinalizedSlotId)?.OrganizerLocal ?? "a time")</strong>.
+                <strong>@(FinalizedSlot is null ? "a time" : PrimaryTime(FinalizedSlot))</strong>.
+                @if (OrganizerAside(FinalizedSlot) is { } organizer)
+                {
+                    <text><span class="hint">organizer: @organizer</span></text>
+                }
                 A calendar invitation comes from the organizer's calendar.
             </p>
             break;
@@ -76,16 +80,28 @@ else if (_event is not null)
             Answer each time on its own: mark every one that works for you, as many as you like. A time you leave
             blank is saved as No. You can come back and change your answers.
         </p>
+        @ZoneBanner
 
         <form method="post" @formname="vote" @onsubmit="VoteAsync" class="vote-form">
             <AntiforgeryToken />
             @foreach (var slot in _event.Slots)
             {
                 <fieldset class="slot">
-                    <legend><strong>@slot.OrganizerLocal</strong></legend>
+                    <legend>
+                        <strong>@PrimaryTime(slot)</strong>
+                        @if (OrganizerAside(slot) is { } organizer)
+                        {
+                            <span class="hint">organizer: @organizer</span>
+                        }
+                    </legend>
                     @* Which times this form showed, so one left blank is saved as no but one added since isn't. *@
                     <input type="hidden" name="shown" value="@slot.SlotId.ToString("N")" />
-                    <time class="viewer-time" datetime="@slot.StartUtc" data-viewer-local data-zone="@_event.OrganizerTimeZone" hidden></time>
+                    @* The browser's own zone next to the organizer's, added by app.js, only when the page shows
+                       no time in the viewer's own zone already. *@
+                    @if (slot.ViewerLocal is null)
+                    {
+                        <time class="viewer-time" datetime="@slot.StartUtc" data-viewer-local data-zone="@_event.OrganizerTimeZone" hidden></time>
+                    }
                     <div class="choices">
                         @foreach (var (value, label) in Choices)
                         {
@@ -126,10 +142,19 @@ else if (_event is not null)
                     <input type="datetime-local" name="@SuggestionField(i)" aria-label="Suggested time @(i + 1)" />
                 }
             </div>
+            <p class="hint">These times are read in @SuggestZone.</p>
             <label class="note">
                 <span>Time zone of these times</span>
-                @* The organizer's zone without JavaScript; app.js puts in the viewer's own. *@
-                <input name="suggest-zone" value="@_event.OrganizerTimeZone" maxlength="@FieldLimits.TimeZoneIdMax" data-viewer-zone />
+                @* The viewer's saved zone when they have one; the organizer's zone without JavaScript, and
+                   app.js puts in the viewer's browser zone when the page filled none in. *@
+                @if (_event.ViewerTimeZone is null)
+                {
+                    <input name="suggest-zone" value="@_event.OrganizerTimeZone" maxlength="@FieldLimits.TimeZoneIdMax" data-viewer-zone />
+                }
+                else
+                {
+                    <input name="suggest-zone" value="@_event.ViewerTimeZone" maxlength="@FieldLimits.TimeZoneIdMax" />
+                }
             </label>
             <button type="submit">Suggest these times</button>
         </form>
@@ -141,12 +166,20 @@ else if (_event is not null)
     }
     else
     {
+        @ZoneBanner
         <ul class="slot-totals">
             @foreach (var slot in _event.Slots)
             {
                 <li>
-                    <strong>@slot.OrganizerLocal</strong>
-                    <time datetime="@slot.StartUtc" data-viewer-local data-zone="@_event.OrganizerTimeZone" hidden></time>
+                    <strong>@PrimaryTime(slot)</strong>
+                    @if (OrganizerAside(slot) is { } organizer)
+                    {
+                        <span class="hint">organizer: @organizer</span>
+                    }
+                    @if (slot.ViewerLocal is null)
+                    {
+                        <time datetime="@slot.StartUtc" data-viewer-local data-zone="@_event.OrganizerTimeZone" hidden></time>
+                    }
                     <span class="hint">@Tally(slot.Tally)</span>
                 </li>
             }
@@ -178,6 +211,35 @@ else if (_event is not null)
     private Notice? _notice;
 
     private string EventPath => "/e/" + Uri.EscapeDataString(Code);
+
+    private SlotView? FinalizedSlot => _event?.Slots.FirstOrDefault(s => s.SlotId == _event.FinalizedSlotId);
+
+    /// <summary>The time shown first: the viewer's own when they have a saved zone, else the organizer's.</summary>
+    private static string PrimaryTime(SlotView slot) => slot.ViewerLocal ?? slot.OrganizerLocal;
+
+    /// <summary>The organizer's time as a secondary label, only when it differs from the primary.</summary>
+    private static string? OrganizerAside(SlotView? slot) =>
+        slot?.ViewerLocal is { } viewer && viewer != slot.OrganizerLocal ? slot.OrganizerLocal : null;
+
+    /// <summary>The zone the suggested times will be read in: the viewer's saved zone, else the organizer's.</summary>
+    private string SuggestZone => _event?.ViewerTimeZone ?? _event?.OrganizerTimeZone ?? "";
+
+    /// <summary>The line naming the zone every time on the page is shown in, next to the times.</summary>
+    private RenderFragment ZoneBanner => @<text>
+        @if (_event is not null)
+        {
+            <p class="hint zone-banner">
+                @if (_event.ViewerTimeZone is not null)
+                {
+                    <text>Times shown in @_event.ViewerTimeZone (your time zone) · <a href="/account">change</a></text>
+                }
+                else
+                {
+                    <text>Times shown in @_event.OrganizerTimeZone (the organizer's time zone).</text>
+                }
+            </p>
+        }
+    </text>;
 
     private bool CanVote => _event is { State: EventState.Open, IsOrganizer: false };
 
@@ -298,8 +360,15 @@ else if (_event is not null)
                 @foreach (var suggestion in _event.Suggestions)
                 {
                     <li>
-                        <strong>@suggestion.OrganizerLocal</strong>
-                        <time datetime="@suggestion.StartUtc" data-viewer-local data-zone="@_event.OrganizerTimeZone" hidden></time>
+                        <strong>@(suggestion.ViewerLocal ?? suggestion.OrganizerLocal)</strong>
+                        @if (suggestion.ViewerLocal is not null && suggestion.ViewerLocal != suggestion.OrganizerLocal)
+                        {
+                            <span class="hint">organizer: @suggestion.OrganizerLocal</span>
+                        }
+                        @if (suggestion.ViewerLocal is null)
+                        {
+                            <time datetime="@suggestion.StartUtc" data-viewer-local data-zone="@_event.OrganizerTimeZone" hidden></time>
+                        }
                         <span class="hint">@SuggestionLabel(suggestion.Status)</span>
                     </li>
                 }

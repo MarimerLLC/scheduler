@@ -19,10 +19,11 @@ internal sealed class HtmlEmailComposer(
 {
     private const string PersonalLink = "This link is personal to you: anyone you forward it to can vote as you.";
 
-    public Task<ComposedEmail> InvitationAsync(SchedulingEvent ev, Participant recipient, string votingUrl) =>
-        WithEventHtmlAsync(text.Invitation(ev, recipient, votingUrl), recipient.Email, ev, new()
+    public Task<ComposedEmail> InvitationAsync(SchedulingEvent ev, Participant recipient, string votingUrl, string displayZone) =>
+        WithEventHtmlAsync(text.Invitation(ev, recipient, votingUrl, displayZone), recipient.Email, ev, new()
         {
             [nameof(EventEmail.Intro)] = $"{PlainTextEmailComposer.OrganizerName(ev)} is looking for a time to meet and has proposed the times below.",
+            [nameof(EventEmail.DisplayZone)] = displayZone,
             [nameof(EventEmail.Slots)] = ev.ActiveSlots.ToList(),
             [nameof(EventEmail.ActionUrl)] = votingUrl,
             [nameof(EventEmail.ActionLabel)] = "Choose the times that work",
@@ -31,10 +32,11 @@ internal sealed class HtmlEmailComposer(
             [nameof(EventEmail.AgentsUrl)] = text.AgentsUrl,
         });
 
-    public Task<ComposedEmail> NewSlotsAsync(SchedulingEvent ev, Participant recipient, string votingUrl, IReadOnlyList<ProposedSlot> newSlots, bool rescheduling) =>
-        WithEventHtmlAsync(text.NewSlots(ev, recipient, votingUrl, newSlots, rescheduling), recipient.Email, ev, new()
+    public Task<ComposedEmail> NewSlotsAsync(SchedulingEvent ev, Participant recipient, string votingUrl, IReadOnlyList<ProposedSlot> newSlots, bool rescheduling, string displayZone) =>
+        WithEventHtmlAsync(text.NewSlots(ev, recipient, votingUrl, newSlots, rescheduling, displayZone), recipient.Email, ev, new()
         {
             [nameof(EventEmail.Intro)] = PlainTextEmailComposer.NewSlotsIntro(ev, rescheduling),
+            [nameof(EventEmail.DisplayZone)] = displayZone,
             [nameof(EventEmail.Slots)] = newSlots,
             [nameof(EventEmail.SlotsHeading)] = "New times",
             [nameof(EventEmail.ActionUrl)] = votingUrl,
@@ -44,10 +46,11 @@ internal sealed class HtmlEmailComposer(
             [nameof(EventEmail.AgentsUrl)] = text.AgentsUrl,
         });
 
-    public Task<ComposedEmail> VoteReceiptAsync(SchedulingEvent ev, Participant recipient, string votingUrl) =>
-        WithEventHtmlAsync(text.VoteReceipt(ev, recipient, votingUrl), recipient.Email, ev, new()
+    public Task<ComposedEmail> VoteReceiptAsync(SchedulingEvent ev, Participant recipient, string votingUrl, string displayZone) =>
+        WithEventHtmlAsync(text.VoteReceipt(ev, recipient, votingUrl, displayZone), recipient.Email, ev, new()
         {
             [nameof(EventEmail.Intro)] = PlainTextEmailComposer.VoteReceiptIntro(ev),
+            [nameof(EventEmail.DisplayZone)] = displayZone,
             [nameof(EventEmail.Answers)] = PlainTextEmailComposer.Answers(ev, recipient),
             [nameof(EventEmail.Note)] = recipient.Note,
             [nameof(EventEmail.Closing)] = PlainTextEmailComposer.VoteReceiptClosing,
@@ -56,10 +59,11 @@ internal sealed class HtmlEmailComposer(
             [nameof(EventEmail.ActionNote)] = PersonalLink,
         });
 
-    public Task<ComposedEmail> FinalizedAsync(SchedulingEvent ev, Participant recipient, ProposedSlot slot) =>
-        WithEventHtmlAsync(text.Finalized(ev, recipient, slot), recipient.Email, ev, new()
+    public Task<ComposedEmail> FinalizedAsync(SchedulingEvent ev, Participant recipient, ProposedSlot slot, string displayZone) =>
+        WithEventHtmlAsync(text.Finalized(ev, recipient, slot, displayZone), recipient.Email, ev, new()
         {
             [nameof(EventEmail.Intro)] = $"{PlainTextEmailComposer.OrganizerName(ev)} has picked a time.",
+            [nameof(EventEmail.DisplayZone)] = displayZone,
             [nameof(EventEmail.Chosen)] = slot,
             [nameof(EventEmail.Closing)] = PlainTextEmailComposer.FinalizedClosing,
         });
@@ -80,10 +84,11 @@ internal sealed class HtmlEmailComposer(
             [nameof(EventEmail.Closing)] = PlainTextEmailComposer.CantMakeAnyTimeClosing(ev, who),
         });
 
-    public Task<ComposedEmail> SlotsSuggestedAsync(SchedulingEvent ev, Participant who, IReadOnlyList<SlotSuggestion> suggestions, string dashboardUrl) =>
-        WithEventHtmlAsync(text.SlotsSuggested(ev, who, suggestions, dashboardUrl), ev.OrganizerEmail, ev, new()
+    public Task<ComposedEmail> SlotsSuggestedAsync(SchedulingEvent ev, Participant who, IReadOnlyList<SlotSuggestion> suggestions, string dashboardUrl, string displayZone) =>
+        WithEventHtmlAsync(text.SlotsSuggested(ev, who, suggestions, dashboardUrl, displayZone), ev.OrganizerEmail, ev, new()
         {
             [nameof(EventEmail.Intro)] = PlainTextEmailComposer.SlotsSuggestedIntro(ev, who, suggestions.Count),
+            [nameof(EventEmail.DisplayZone)] = displayZone,
             [nameof(EventEmail.Times)] = PlainTextEmailComposer.SuggestedTimes(suggestions),
             [nameof(EventEmail.SlotsHeading)] = suggestions.Count == 1 ? "Suggested time" : "Suggested times",
             [nameof(EventEmail.ActionUrl)] = dashboardUrl,
@@ -101,10 +106,11 @@ internal sealed class HtmlEmailComposer(
             [nameof(EventEmail.Closing)] = $"Or ask your assistant to finalize scheduling event {ev.ShortCode}.",
         });
 
-    public Task<ComposedEmail> ReminderAsync(SchedulingEvent ev, Participant recipient, string votingUrl) =>
-        WithEventHtmlAsync(text.Reminder(ev, recipient, votingUrl), recipient.Email, ev, new()
+    public Task<ComposedEmail> ReminderAsync(SchedulingEvent ev, Participant recipient, string votingUrl, string displayZone) =>
+        WithEventHtmlAsync(text.Reminder(ev, recipient, votingUrl, displayZone), recipient.Email, ev, new()
         {
             [nameof(EventEmail.Intro)] = PlainTextEmailComposer.ReminderIntro(ev),
+            [nameof(EventEmail.DisplayZone)] = displayZone,
             [nameof(EventEmail.Slots)] = PlainTextEmailComposer.UnansweredSlots(ev, recipient),
             [nameof(EventEmail.SlotsHeading)] = "Times you haven't answered",
             [nameof(EventEmail.ActionUrl)] = votingUrl,

@@ -12,6 +12,12 @@ public sealed class UserAccount
     public string? DisplayName { get; set; }
     public Instant CreatedAt { get; set; }
 
+    /// <summary>
+    /// The person's time zone (an IANA id), set on their profile: meeting times are shown in it on every
+    /// page, tool result and email. Null means not set; then the organizer's zone is used.
+    /// </summary>
+    public string? TimeZone { get; set; }
+
     public List<UserEmail> Emails { get; } = [];
 }
 

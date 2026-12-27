@@ -41,7 +41,15 @@ else
         <span class="state state-@_event.State.ToString().ToLowerInvariant()">@Events.StateLabel(_event.State)</span>
     </div>
     <p class="hint">
-        @_event.DurationMinutes minutes. Event <code>@_event.ShortCode</code>. Times in @_event.OrganizerTimeZone.
+        @_event.DurationMinutes minutes. Event <code>@_event.ShortCode</code>.
+        @if (_event.ViewerTimeZone is not null)
+        {
+            <text>Times shown in @_event.ViewerTimeZone (your time zone) · <a href="/account">change</a>.</text>
+        }
+        else
+        {
+            <text>Times shown in @_event.OrganizerTimeZone (the organizer's time zone).</text>
+        }
         @if (_event.RespondBy is not null)
         {
             <text> Deadline: @_event.RespondBy.</text>
@@ -60,7 +68,14 @@ else
             <p><strong>Now create the meeting in your calendar.</strong> Participants were emailed that it's set, and the
                 calendar invitation should come from you.</p>
             <dl class="consent-details">
-                <dt>Starts</dt><dd>@(_finalized.Event.Slots.FirstOrDefault(s => s.SlotId == _finalized.Event.FinalizedSlotId)?.OrganizerLocal ?? _finalized.LocalStart), time zone @_finalized.TimeZone</dd>
+                <dt>Starts</dt><dd>
+                    @FinalizedStart
+                    @if (FinalizedOrganizerAside is { } organizer)
+                    {
+                        <text> (<span class="hint">organizer: @organizer</span>)</text>
+                    }
+                    , time zone @_finalized.TimeZone
+                </dd>
                 <dt>Length</dt><dd>@_finalized.DurationMinutes minutes</dd>
                 <dt>Invite</dt><dd>@string.Join(", ", _finalized.AttendeeEmails)</dd>
             </dl>
@@ -81,7 +96,11 @@ else
                 <tr class="@(chosen ? "chosen" : slot.Viable == false ? "not-viable" : null)">
                     <td>@slot.Rank</td>
                     <td>
-                        @slot.OrganizerLocal
+                        @(slot.ViewerLocal ?? slot.OrganizerLocal)
+                        @if (slot.ViewerLocal is not null && slot.ViewerLocal != slot.OrganizerLocal)
+                        {
+                            <span class="hint"> (organizer: @slot.OrganizerLocal)</span>
+                        }
                         @if (chosen)
                         {
                             <strong> (picked)</strong>
@@ -138,7 +157,11 @@ else
                 {
                     <tr>
                         <td>
-                            @suggestion.OrganizerLocal
+                            @(suggestion.ViewerLocal ?? suggestion.OrganizerLocal)
+                            @if (suggestion.ViewerLocal is not null && suggestion.ViewerLocal != suggestion.OrganizerLocal)
+                            {
+                                <span class="hint person-email">organizer: @suggestion.OrganizerLocal</span>
+                            }
                             @if (suggestion.SuggestedLocal != suggestion.OrganizerLocal)
                             {
                                 <span class="hint person-email">their time: @suggestion.SuggestedLocal</span>
@@ -217,6 +240,7 @@ else
             Participants are emailed about the new times.
             @(_event.State == EventState.Finalized ? "Rescheduling reopens voting." : _event.State == EventState.Expired ? "This reopens voting." : "")
         </p>
+        <p class="hint">The new times below are read in @_event.OrganizerTimeZone, the organizer's zone.</p>
         <div class="slot-inputs">
             @for (var i = 0; i < _newSlots.Count; i++)
             {
@@ -226,7 +250,7 @@ else
             <button @onclick="() => _newSlots.Add(string.Empty)">Add a time</button>
         </div>
         <label class="field">
-            <span>New deadline (optional, @_event.OrganizerTimeZone)</span>
+            <span>New deadline (optional, read in @_event.OrganizerTimeZone)</span>
             <input type="datetime-local" value="@_newDeadline" @onchange="e => _newDeadline = e.Value?.ToString()" />
         </label>
         <button disabled="@_busy" @onclick="ProposeAsync">Send the new times</button>
@@ -317,7 +341,7 @@ else
     private Task FinalizeAsync(SlotView slot) => RunAsync(async ev =>
     {
         _finalized = await Scheduling.FinalizeAsync(_caller!, ev.ShortCode, slot.SlotId, ev.Version, CancellationToken.None);
-        return $"Picked {slot.OrganizerLocal}.";
+        return $"Picked {slot.ViewerLocal ?? slot.OrganizerLocal}.";
     });
 
     private Task WithdrawAsync(SlotView slot) => RunAsync(async ev =>
@@ -407,9 +431,32 @@ else
     /// <summary>A column heading, e.g. "Tue Nov 3, 10:00 AM": the display time without its zone.</summary>
     private static string ShortTime(SlotView slot)
     {
-        var text = slot.OrganizerLocal;
+        var text = slot.ViewerLocal ?? slot.OrganizerLocal;
         var cut = text.LastIndexOf(' ', Math.Max(0, text.IndexOf(" (", StringComparison.Ordinal) - 1));
         return cut > 0 ? text[..cut] : text;
+    }
+
+    /// <summary>The picked time, shown in the viewer's zone when they have one, else the organizer's.</summary>
+    private string FinalizedStart
+    {
+        get
+        {
+            if (_finalized is null)
+                return "";
+            var picked = _finalized.Event.Slots.FirstOrDefault(s => s.SlotId == _finalized.Event.FinalizedSlotId);
+            return picked is null ? _finalized.LocalStart : picked.ViewerLocal ?? picked.OrganizerLocal;
+        }
+    }
+
+    private string? FinalizedOrganizerAside
+    {
+        get
+        {
+            if (_finalized is null)
+                return null;
+            var picked = _finalized.Event.Slots.FirstOrDefault(s => s.SlotId == _finalized.Event.FinalizedSlotId);
+            return picked?.ViewerLocal is { } viewer && viewer != picked.OrganizerLocal ? picked.OrganizerLocal : null;
+        }
     }
 
     private static string VoteLabel(IReadOnlyDictionary<Guid, VoteValue>? votes, Guid slotId) =>

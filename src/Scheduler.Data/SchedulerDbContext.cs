@@ -107,6 +107,7 @@ public sealed class SchedulerDbContext(DbContextOptions<SchedulerDbContext> opti
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.DisplayName).HasMaxLength(FieldLimits.DisplayNameMax);
+            e.Property(x => x.TimeZone).HasMaxLength(FieldLimits.TimeZoneIdMax);
             e.HasMany(x => x.Emails).WithOne().HasForeignKey(m => m.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 

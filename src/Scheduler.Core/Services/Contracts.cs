@@ -58,7 +58,12 @@ public sealed record EventSummary(
     EventState State,
     bool IsOrganizer,
     bool NeedsMyVote,
+    /// <summary>The deadline in the viewer's saved time zone when they have one, else the organizer's.</summary>
     string? RespondBy,
+    /// <summary>The same deadline in the event's organizer zone; set only when it differs from <see cref="RespondBy"/>.</summary>
+    string? RespondByOrganizer = null,
+    /// <summary>The event's organizer zone, for labelling the deadline.</summary>
+    string OrganizerTimeZone = "",
     int? Responded = null,
     int? Invited = null,
     int? PendingSuggestions = null);
@@ -100,7 +105,9 @@ public sealed record SuggestionView(
     string SuggestedLocal,
     SuggestionStatus Status,
     string SuggestedBy,
-    string? SuggestedByName);
+    string? SuggestedByName,
+    /// <summary>The time in the viewer's saved time zone, when they have one.</summary>
+    string? ViewerLocal = null);
 
 public sealed record EventView(
     Guid Id,
@@ -121,7 +128,10 @@ public sealed record EventView(
     // Things the caller should know about how the request was applied, e.g. a dropped duplicate address.
     IReadOnlyList<string>? Notices = null,
     // Times participants suggested, earliest first: all of them for the organizer, the caller's own for a participant.
-    IReadOnlyList<SuggestionView>? Suggestions = null);
+    IReadOnlyList<SuggestionView>? Suggestions = null,
+    // The zone slot and deadline times are shown in: the caller's saved time zone, or the zone they passed. Null
+    // when the caller has neither, so times are in the organizer's zone only.
+    string? ViewerTimeZone = null);
 
 /// <summary>
 /// An event's milestones: what the organizer emails mark, for agents that watch an event instead of reading

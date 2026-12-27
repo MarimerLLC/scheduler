@@ -2,6 +2,7 @@
 @rendermode InteractiveServer
 @using System.Text.Json
 @using Microsoft.AspNetCore.Components.Authorization
+@using NodaTime
 @using Scheduler.Core
 @using Scheduler.Core.Model
 @using Scheduler.Core.Security
@@ -10,6 +11,7 @@
 @inject IAccessTokenService Tokens
 @inject IAccountService Accounts
 @inject NavigationManager Navigation
+@inject IJSRuntime JS
 
 @* Interactive: addresses and tokens are changed in place, and a new token is shown once, here. Every action
    goes through IAccountService or IAccessTokenService, which check the caller again. See docs/design.md,
@@ -72,6 +74,34 @@ else
         </label>
         <button type="submit" disabled="@_busy">Send confirmation link</button>
     </EditForm>
+
+    <h2>Time zone</h2>
+
+    <p>
+        Meeting times are shown to you in this time zone, on every page and in email about meetings you're
+        invited to.
+        @(_timeZone is null
+            ? "It isn't set yet, so times are shown in the organizer's zone."
+            : $"Times are shown in {_timeZone}.")
+    </p>
+
+    <EditForm Model="_zoneForm" OnSubmit="SaveTimeZoneAsync" class="inline-form">
+        <label>
+            <span>Time zone</span>
+            <InputText @bind-Value="_zoneForm.Zone" list="zones" placeholder="America/Chicago" maxlength="@FieldLimits.TimeZoneIdMax" />
+        </label>
+        <button type="submit" disabled="@_busy">Save</button>
+        @if (_browserZone is not null)
+        {
+            <button type="button" disabled="@_busy" @onclick="UseBrowserZoneAsync">Use this browser's zone (@_browserZone)</button>
+        }
+    </EditForm>
+    <datalist id="zones">
+        @foreach (var zone in DateTimeZoneProviders.Tzdb.Ids)
+        {
+            <option value="@zone"></option>
+        }
+    </datalist>
 
     <h2>Personal access tokens</h2>
 
@@ -167,10 +197,18 @@ else
         public int ExpiresInDays { get; set; } = 90;
     }
 
+    private sealed class ZoneForm
+    {
+        public string? Zone { get; set; }
+    }
+
     private static readonly int[] ExpiryChoices = [30, 90, 180, AccessTokens.MaxLifetimeDays];
 
     private readonly CreateForm _form = new();
     private readonly AddressForm _addressForm = new();
+    private readonly ZoneForm _zoneForm = new();
+    private string? _timeZone;
+    private string? _browserZone;
     private CallerIdentity? _caller;
     private IReadOnlyList<AccountAddressView> _addresses = [];
     private string? _confirmRemove;
@@ -196,8 +234,62 @@ else
         {
             _addresses = await Accounts.ListAddressesAsync(_caller, CancellationToken.None);
             _tokens = await Tokens.ListAsync(_caller, CancellationToken.None);
+            _timeZone = await Accounts.GetTimeZoneAsync(_caller, CancellationToken.None);
+            _zoneForm.Zone = _timeZone;
         }
         _loading = false;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // The browser's zone for the "use this browser's zone" button; interactive pages ask once interactive.
+        if (firstRender && _caller is not null && _browserZone is null)
+        {
+            try
+            {
+                _browserZone = await JS.InvokeAsync<string>("scheduler.timeZone");
+                StateHasChanged();
+            }
+            catch (JSException)
+            {
+            }
+        }
+    }
+
+    private async Task SaveTimeZoneAsync()
+    {
+        await RunZoneAsync(async () =>
+        {
+            await Accounts.SetTimeZoneAsync(_caller!, _zoneForm.Zone ?? "", CancellationToken.None);
+            _timeZone = await Accounts.GetTimeZoneAsync(_caller!, CancellationToken.None);
+            _zoneForm.Zone = _timeZone;
+            return $"Your time zone is now {_timeZone}. Times are shown in it from now on.";
+        });
+    }
+
+    private Task UseBrowserZoneAsync()
+    {
+        if (_browserZone is null)
+            return Task.CompletedTask;
+        _zoneForm.Zone = _browserZone;
+        return SaveTimeZoneAsync();
+    }
+
+    private async Task RunZoneAsync(Func<Task<string>> action)
+    {
+        _busy = true;
+        try
+        {
+            _notice = Notice.Success(await action());
+        }
+        catch (SchedulingException ex)
+        {
+            _notice = Notice.Error(ex.Message);
+        }
+        finally
+        {
+            _busy = false;
+        }
     }
 
     private async Task CreateAsync()
